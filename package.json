@@ -1,0 +1,102 @@
+{
+  "name": "branch-call-map",
+  "displayName": "Call Map – Branch-Aware Call Graph",
+  "description": "Interactive, branch-aware function call map. Click a function to expand what it calls or who calls it.",
+  "version": "0.2.0",
+  "publisher": "aswnsnkr",
+  "license": "MIT",
+  "author": {
+    "name": "aswnsnkr"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aswnsnkr/call-map-vscode-plugin.git"
+  },
+  "bugs": {
+    "url": "https://github.com/aswnsnkr/call-map-vscode-plugin/issues"
+  },
+  "homepage": "https://github.com/aswnsnkr/call-map-vscode-plugin#readme",
+  "keywords": [
+    "call graph",
+    "call hierarchy",
+    "call map",
+    "visualization",
+    "c",
+    "cpp",
+    "embedded",
+    "control flow"
+  ],
+  "galleryBanner": {
+    "color": "#0a0e16",
+    "theme": "dark"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "icon": "media/icon.png",
+  "main": "./out/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "commands": [
+      {
+        "command": "callMap.show",
+        "title": "Show Call Map",
+        "category": "Call Map"
+      },
+      {
+        "command": "callMap.showCallers",
+        "title": "Show Callers Map",
+        "category": "Call Map"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "callMap.show",
+          "group": "navigation@100",
+          "when": "editorTextFocus"
+        },
+        {
+          "command": "callMap.showCallers",
+          "group": "navigation@101",
+          "when": "editorTextFocus"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "callMap.show",
+        "key": "ctrl+alt+m",
+        "mac": "cmd+alt+m",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "callMap.showCallers",
+        "key": "ctrl+alt+shift+m",
+        "mac": "cmd+alt+shift+m",
+        "when": "editorTextFocus"
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "npm run compile && node ./out/test/branchContext.test.js",
+    "package": "vsce package",
+    "publish": "vsce publish",
+    "vscode:prepublish": "npm run compile"
+  },
+  "dependencies": {
+    "dagre": "^0.8.5"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^4.1.1",
+    "typescript": "^5.4.0"
+  }
+}

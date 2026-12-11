@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Call Map – mock harness</title>
+<link rel="stylesheet" href="../media/style.css">
+<style>
+  /* stand-ins for VS Code's dark theme variables */
+  :root { --vscode-editor-background:#1e1e1e; --vscode-editor-foreground:#d4d4d4; --vscode-editor-font-family:Consolas, monospace; }
+  #pick { position:absolute; right:8px; bottom:2px; z-index:5; font-size:11px; }
+</style>
+</head>
+<body>
+<div id="toolbar">
+  <button id="btn-fit" title="Fit the whole map in view">Fit</button>
+  <button id="btn-dir" title="Switch between top-down and left-right">↕ Top-down</button>
+  <button id="btn-expand" title="Expand every collapsed function one level">Expand level</button>
+  <button id="btn-reset" title="Collapse back to the starting function">Reset</button>
+  <button id="btn-group" title="Draw a box around the functions of each source file">Group by file</button>
+  <button id="btn-png" title="Save the map as a PNG image">Export PNG</button>
+  <input id="search" type="search" placeholder="Find function…">
+  <span id="status"></span>
+</div>
+<div id="cy"></div>
+<div id="tooltip" hidden></div>
+<div id="help">Click a card: show / hide what it calls · Click ↑: show / hide who calls it · Ctrl+click or right-click: go to definition · Hover a line: see its condition · Drag: pan · Wheel: zoom</div>
+<select id="pick"></select>
+<script src="mock-data.js"></script>
+<script>
+  // Fake VS Code API: answers the webview from MOCK instead of a language server.
+  const params = new URLSearchParams(location.search);
+  const root = params.get('root') || MOCK.roots[0].id;
+  const mode = params.get('mode') || 'callees';
+  const pick = document.getElementById('pick');
+  for (const r of MOCK.roots) pick.add(new Option('mock root: ' + r.name, r.id, false, r.id === root));
+  pick.onchange = () => (location.search = '?root=' + pick.value + '&mode=' + mode);
+  window.sentMessages = [];
+  window.acquireVsCodeApi = () => ({
+    postMessage(m) {
+      window.sentMessages.push(m);
+      const reply = (r) => setTimeout(() => window.postMessage(r, '*'), 120);
+      if (m.type === 'ready') reply({ type: 'init', root: MOCK.roots.find((r) => r.id === root), mode });
+      if (m.type === 'expand') reply({ type: 'expanded', id: m.id, children: MOCK.graph[m.id] || [] });
+      if (m.type === 'expandCallers') reply({ type: 'callersExpanded', id: m.id, callers: MOCK.callers?.[m.id] || [] });
+    },
+  });
+</script>
+<script src="../node_modules/dagre/dist/dagre.min.js"></script>
+<script src="../media/main.js"></script>
+</body>
+</html>

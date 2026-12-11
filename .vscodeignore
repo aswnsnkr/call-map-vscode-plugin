@@ -1,0 +1,17 @@
+.vscode/**
+.github/**
+.claude/**
+call-map/**
+src/**
+test/**
+out/test/**
+node_modules/**
+!node_modules/dagre/dist/dagre.min.js
+!node_modules/dagre/package.json
+!node_modules/dagre/LICENSE
+**/*.map
+**/*.ts
+*.vsix
+tsconfig.json
+.gitignore
+CONTRIBUTING.md

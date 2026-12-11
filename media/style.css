@@ -1,0 +1,236 @@
+/*
+ * Call Map webview styles: "liquid glass" look.
+ * Always dark, independent of the VS Code theme. Floating frosted-glass
+ * panels sit over a dark aurora background. Element ids and classes used
+ * by main.js (#toolbar button.on, #legend.closed, #legend .title, #tooltip b,
+ * etc.) are kept unchanged.
+ */
+
+/* ---------- Palette & shared pieces ---------- */
+
+/* Frosted-glass recipe shared by toolbar, legend and tooltip (see the
+   .glass rules below; each panel repeats the values so it stays readable
+   on its own). */
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+  /* Dark aurora: three soft coloured glows over a near-black base. */
+  background:
+    radial-gradient(1200px 700px at 10% -10%, rgba(46, 230, 197, .22), transparent 60%),
+    radial-gradient(900px 700px at 100% 110%, rgba(139, 123, 255, .22), transparent 60%),
+    radial-gradient(700px 500px at 85% 20%, rgba(79, 179, 255, .14), transparent 60%),
+    #0a0e16;
+  background-attachment: fixed;
+  color: #eef2f7;
+  font-family: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+body { display: flex; flex-direction: column; }
+
+/* ---------- Toolbar: floating glass bar ---------- */
+
+#toolbar {
+  flex: none;
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 6px;
+  align-items: center;
+  margin: 10px 10px 0;
+  padding: 6px 8px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .04));
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-top-color: rgba(255, 255, 255, .35);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .25);
+}
+#toolbar::-webkit-scrollbar { display: none; }
+
+/* Glass chip buttons */
+#toolbar button {
+  background: rgba(255, 255, 255, .07);
+  color: #eef2f7;
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 10px;
+  padding: 5px 12px;
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, transform .1s ease;
+}
+#toolbar button:hover {
+  background: rgba(255, 255, 255, .14);
+  border-color: rgba(255, 255, 255, .3);
+}
+#toolbar button:active { transform: scale(.97); }
+
+/* Primary action (Fit): teal pill */
+#toolbar #btn-fit {
+  background: linear-gradient(180deg, #4ff3d6, #22c9ab);
+  color: #04201b;
+  border-color: transparent;
+  box-shadow: 0 4px 14px rgba(46, 230, 197, .35);
+  font-weight: 600;
+}
+#toolbar #btn-fit:hover {
+  background: linear-gradient(180deg, #6ff7dd, #2fd5b6);
+  border-color: transparent;
+}
+
+/* Toggled state (e.g. Group by file on); declared after the hover rules
+   so it wins over them. */
+#toolbar button.on,
+#toolbar button.on:hover {
+  background: linear-gradient(180deg, #4ff3d6, #22c9ab);
+  color: #04201b;
+  border-color: transparent;
+  box-shadow: 0 4px 14px rgba(46, 230, 197, .35);
+  font-weight: 600;
+}
+
+/* Search field */
+#search {
+  flex: none;
+  width: 150px;
+  padding: 5px 10px;
+  font: inherit;
+  color: #eef2f7;
+  background: rgba(0, 0, 0, .25);
+  border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 10px;
+}
+#search::placeholder { color: rgba(255, 255, 255, .45); }
+#search:focus {
+  outline: none;
+  border-color: rgba(46, 230, 197, .7);
+  box-shadow: 0 0 0 3px rgba(46, 230, 197, .18);
+}
+
+/* Status text on the right of the toolbar */
+#status {
+  margin-left: auto;
+  padding-left: 8px;
+  min-width: 0;
+  font-size: 12px;
+  color: rgba(255, 255, 255, .55);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- Graph area: transparent so the aurora shows through ---------- */
+
+#cy {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: transparent;
+  cursor: grab;
+}
+
+/* ---------- Legend: glass panel, bottom-left ---------- */
+
+#legend {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  padding: 10px 12px;
+  font-size: 11px;
+  line-height: 19px;
+  color: #eef2f7;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .04));
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-top-color: rgba(255, 255, 255, .35);
+  border-radius: 14px;
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .25);
+  max-height: 70%;
+  overflow: auto;
+  cursor: pointer;
+  user-select: none;
+  pointer-events: auto;
+}
+/* Collapsed: only the title row stays visible (main.js toggles .closed) */
+#legend.closed > div:not(.title) { display: none; }
+#legend .title { font-weight: 600; }
+#legend div { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+/* Colour swatch (fill and border colour are set inline by main.js) */
+#legend i {
+  display: inline-block;
+  width: 20px;
+  height: 11px;
+  border: 1px solid;
+  border-radius: 4px;
+}
+/* File colour dot (background set inline by main.js) */
+#legend b {
+  display: inline-block;
+  width: 4px;
+  height: 12px;
+  border-radius: 2px;
+  margin: 0 8px;
+}
+#legend .sep { margin-top: 4px; }
+#legend .head {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: rgba(255, 255, 255, .55);
+}
+
+/* ---------- Tooltip: glass panel that follows the pointer ---------- */
+
+#tooltip {
+  position: absolute;
+  z-index: 3;
+  max-width: 520px;
+  padding: 8px 10px;
+  pointer-events: none;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .04));
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-top-color: rgba(255, 255, 255, .35);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .25);
+  color: #eef2f7;
+  font-family: var(--vscode-editor-font-family, Consolas, monospace);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+#tooltip b {
+  font-family: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  color: #fff;
+}
+#tooltip .muted { color: rgba(255, 255, 255, .55); }
+
+/* ---------- Help bar: plain strip at the bottom ---------- */
+
+#help {
+  flex: none;
+  height: 26px;
+  line-height: 26px;
+  padding: 0 14px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, .55);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-top: none;
+  background: transparent;
+}
