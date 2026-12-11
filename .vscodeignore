@@ -15,3 +15,5 @@ node_modules/**
 tsconfig.json
 .gitignore
 CONTRIBUTING.md
+AGENTS.md
+CLAUDE.md
