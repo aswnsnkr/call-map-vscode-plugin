@@ -19,6 +19,9 @@ An interactive, branch-aware call map for VS Code.
   colour stripe per file (listed in the legend); **Group by file** draws a box around each file's functions.
 - Line style shows how the call happens: solid = always, dashed = inside an if/else/switch, dotted = inside a loop.
   **Hover a line** to see its condition on the line and every call site's full branch path; click it to jump to the call.
+- Calls inside `#if` / `#ifdef` / `#ifndef` arms show their preprocessor condition (for example `#ifdef USE_DMA`). Stacked
+  `case` labels are shown as `case 1 / case 2`, and labels that fall through from the previous case as
+  `case 2 (falls through from case 1)`.
 - **Callers (backtracking)**: every card has a ↑ badge; click it to show / hide the functions that call it. Use the
   **Show Callers Map** command (`Ctrl+Alt+Shift+M`) to open a panel that starts from the function's callers.
 - Hover a card to highlight every call path from the start function down to it.
@@ -30,6 +33,11 @@ An interactive, branch-aware call map for VS Code.
 Callee resolution uses VS Code's call hierarchy, so the language needs an extension that provides it.
 For C/C++ use a C/C++ language extension that provides call hierarchy, or clangd, with `compile_commands.json` / include paths set up.
 Branch labels use a built-in scanner for C-like languages (C, C++, Java, C#, JS/TS).
+
+## Limitations
+- Ternary operators (`a ? f() : g()`) are not treated as branches.
+- For preprocessor groups, only the arm that contains the call is used, or the first arm when the call comes after the
+  group. The other arms are ignored when reading the structure.
 
 ## Privacy
 - Everything runs locally. The extension makes no network requests.

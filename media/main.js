@@ -602,8 +602,8 @@
   function innermost(path) {
     if (!path.length) return 'always called';
     const last = path[path.length - 1];
-    if (last.kind === 'case' && path.length > 1) return `${path[path.length - 2].label}: ${last.label}`;
-    return last.label;
+    const t = last.kind === 'case' && path.length > 1 ? `${path[path.length - 2].label}: ${last.label}` : last.label;
+    return t.length > 70 ? t.slice(0, 69) + '…' : t;
   }
   /** Put the condition pill on the hovered line, at the point nearest the pointer. */
   function placePill(e) {
