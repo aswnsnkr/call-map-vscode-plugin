@@ -1,7 +1,7 @@
 // Builds mock call-hierarchy data from real C sources, so the webview can be
 // tried in a plain browser without VS Code or a language server.
 //
-//   node test/genMock.js [--dir <source folder>] <file.c> <rootFunction> [more roots...]
+//   node test/genMock.js [--dir <folder>]... [--out <file.js>] <file.c> <rootFunction> [more roots...]
 //
 // With --dir, every .c file under that folder is indexed, so calls resolve to
 // functions in other files (cross-file), like the C/C++ extension would do.
@@ -12,17 +12,21 @@ const path = require('path');
 const { getBranchPath, fullLabel, edgeLabel } = require('../out/branchContext');
 
 const args = process.argv.slice(2);
-let dir = null;
-if (args[0] === '--dir') { dir = args[1]; args.splice(0, 2); }
+const dirs = [];
+let outFile = path.join(__dirname, 'mock-data.js');
+while (args[0] === '--dir' || args[0] === '--out') {
+  if (args[0] === '--dir') dirs.push(args[1]); else outFile = path.resolve(args[1]);
+  args.splice(0, 2);
+}
 const [file, ...roots] = args;
 if (!file || !roots.length) {
-  console.error('usage: node test/genMock.js [--dir <folder>] <file.c> <rootFunction> [...]');
+  console.error('usage: node test/genMock.js [--dir <folder>]... [--out <file.js>] <file.c> <rootFunction> [...]');
   process.exit(1);
 }
 
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) =>
   e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.c') ? [path.join(d, e.name)] : []);
-const files = [...new Set([path.resolve(file), ...(dir ? walk(dir).map((f) => path.resolve(f)) : [])])];
+const files = [...new Set([path.resolve(file), ...dirs.flatMap((d) => walk(d)).map((f) => path.resolve(f))])];
 
 // ---- index function definitions in every file ----
 /** name -> [def] ; def = { id, name, file, base, text, start, bodyStart, end, line, detail } */
@@ -109,7 +113,7 @@ const rootNodes = roots.map((r) => {
   if (!def) { console.error(`root ${r} not found`); process.exit(1); }
   return nodeOf(def);
 });
-fs.writeFileSync(path.join(__dirname, 'mock-data.js'), 'window.MOCK = ' + JSON.stringify({ roots: rootNodes, graph, callers }) + ';\n');
+fs.writeFileSync(outFile, 'window.MOCK = ' + JSON.stringify({ roots: rootNodes, graph, callers }) + ';\n');
 console.log(`${byId.size} functions indexed from ${files.length} files; roots: ${roots.join(', ')}`);
 for (const r of rootNodes) {
   console.log(`\n${r.name}:`);
