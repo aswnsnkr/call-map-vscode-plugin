@@ -90,7 +90,7 @@
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "test": "npm run compile && node ./out/test/branchContext.test.js",
-    "package": "vsce package",
+    "package": "vsce package --githubBranch main",
     "publish": "vsce publish",
     "vscode:prepublish": "npm run compile"
   },

@@ -32,7 +32,7 @@ jobs:
         run: npm test
 
       - name: Package extension
-        run: npx vsce package --out call-map.vsix
+        run: npx vsce package --githubBranch main --out call-map.vsix
 
       - name: Publish to VS Code Marketplace (Trusted Publishing)
         run: npx vsce publish --oidc --packagePath call-map.vsix
