@@ -1,80 +1,131 @@
 # Call Map – Branch-Aware Call Graph
 
-An interactive, branch-aware call map for VS Code.
+**See what a function calls, who calls it, and under which conditions, as an interactive graph inside VS Code.**
 
-## Install
+<a href="https://buymeacoffee.com/aswnsnkr"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="40"></a>
 
-- **Marketplace**: search for "Call Map" in the Extensions view once it is published.
-- **Manual**: download the `.vsix` from the GitHub Actions artifacts or the Releases page, then run
-  "Extensions: Install from VSIX…" from the Command Palette.
+![Call Map](images/hero.png)
+
+## Why Call Map
+
+- **Every branch is visible.** Each call site is labelled with the `if`, `else`, `switch`, loop or `#ifdef` that encloses it, so you see when a call happens, not just that it exists.
+- **Explore in both directions.** Expand what a function calls, or backtrack to who calls it, one click per card.
+- **Works across files.** Callees and callers are resolved by your language server across the whole workspace.
+- **Stays on your machine.** No network requests, no telemetry, and a strict Content Security Policy in the graph view.
+- **Light and fast.** One small runtime dependency, a compact package, and a graph that is drawn only when you ask for it.
 
 ## Features
 
-- **Show Call Map** (right-click in a function, or `Ctrl+Alt+M`) opens a layered, top-down call graph of the function's direct callees.
-- **Click** a function card to expand what it calls; click again to collapse. A function already on the map gets another arrow
-  instead of a duplicate card, so shared callees, cycles and recursion stay visible.
-- Cards are sized by importance (start function largest, then functions that call many others) and coloured by state:
-  green = start / expanded, blue-grey = click to expand, grey = no further calls or outside the workspace, orange = selected.
-- **Cross-file**: callees are resolved by the language server across the whole workspace. Each card shows `file:line` and a
-  colour stripe per file (listed in the legend); **Group by file** draws a box around each file's functions.
-- Line style shows how the call happens: solid = always, dashed = inside an if/else/switch, dotted = inside a loop.
-  **Hover a line** to see its condition on the line and every call site's full branch path; click it to jump to the call.
-- Calls inside `#if` / `#ifdef` / `#ifndef` arms show their preprocessor condition (for example `#ifdef USE_DMA`). Stacked
-  `case` labels are shown as `case 1 / case 2`, and labels that fall through from the previous case as
-  `case 2 (falls through from case 1)`.
-- **Callers (backtracking)**: every card has a ↑ badge; click it to show / hide the functions that call it. Use the
-  **Show Callers Map** command (`Ctrl+Alt+Shift+M`) to open a panel that starts from the function's callers.
-- Hover a card to highlight every call path from the start function down to it.
-- **Ctrl+click / right-click** a card to go to its definition. Drag to pan, wheel to zoom.
-- Toolbar: Fit, layout direction (Auto picks top-down or left-right to fit the panel), Expand level, Reset, Group by file,
-  Export PNG, search.
+**Interactive expansion.** Click a card to expand or collapse what that function calls. Click the **↑** badge on its top edge to show or hide who calls it. A function that is already on the map gets another arrow instead of a duplicate card, so shared callees, cycles and recursion stay visible.
+
+**Branch-aware lines.** The line style shows how a call happens:
+
+| Line | Meaning |
+|---|---|
+| Solid | Always called |
+| Dashed | Inside an `if`, `else` or `switch` |
+| Dotted | Inside a loop |
+
+Hover a line to see its condition, such as `else [not (a)]` or `switch (s)  ›  case 1 / case 2`, and the full branch path of every call site. Calls inside preprocessor arms show their condition too, for example `#ifdef USE_DMA`. Stacked labels (`case 1 / case 2`) and fall-through labels (`case 2 (falls through from case 1)`) are shown as written.
+
+![Branch condition on hover](images/conditions.png)
+
+**Callers (backtracking).** Use **Show Callers Map** (`Ctrl+Alt+Shift+M`) to start from the callers of a function, or click the **↑** badge on any card to reveal them in place.
+
+![Callers](images/callers.png)
+
+**Cross-file navigation.** `Ctrl+click` (`Cmd+click` on macOS) or right-click a card to open its definition. Click a line to jump to the exact call site. Hover a card to highlight every path from the start function down to it.
+
+**Same names, separate files.** Files with the same name in different folders are told apart. Labels show the folder when needed, and each file keeps its own colour and group.
+
+**Group by file.** Draw a box around each file's functions. A file picker lets you show or hide individual files, with Select all and Unselect all.
+
+**Layout and navigation.** Auto, top-down or left-right layout, search by function name, Fit, Expand level, Reset, and PNG export of the whole graph.
+
+**Liquid-glass dark UI.** The graph is always dark, independent of your VS Code theme.
+
+## Quick start
+
+1. **Install** from the Extensions view by searching for "Call Map", or run:
+   ```
+   code --install-extension aswnsnkr.branch-call-map
+   ```
+2. **Index your code.** Make sure a language extension that provides call hierarchy is installed and has indexed the project. For C and C++ this is the C/C++ extension or clangd, with `compile_commands.json` or the include paths configured.
+3. **Open the map.** Put the cursor inside a function, then right-click and choose **Show Call Map** (`Ctrl+Alt+M`, `Cmd+Alt+M` on macOS). Use **Show Callers Map** (`Ctrl+Alt+Shift+M`) to start from the callers instead.
+
+## How to use
+
+| Action | Where | Result |
+|---|---|---|
+| Click | Card | Expand or collapse what the function calls |
+| Click | **↑** badge on the top edge | Show or hide who calls the function |
+| `Ctrl+click` / `Cmd+click`, or right-click | Card | Open the function's definition |
+| Hover | Card | Highlight every path from the start function to it |
+| Hover | Line | Show its condition and a tooltip with every call site and its full branch path |
+| Click | Line | Jump to the call site |
+| Drag | Background | Pan |
+| Wheel | Anywhere | Zoom about the pointer |
+| **Fit** | Toolbar | Fit the whole graph in the panel |
+| **Direction** | Toolbar | Cycle Auto, top-down and left-right layout |
+| **Expand level** | Toolbar | Expand every collapsed card once |
+| **Reset** | Toolbar | Remove all cards except the start function, then expand it again |
+| **Group by file** | Toolbar | Turn file boxes on or off, and choose which files to show |
+| **Export PNG** | Toolbar | Save the whole graph as a PNG image |
+| **Search** | Toolbar | Highlight functions whose names contain the text, and fit them |
+
+## Supported languages
+
+Call Map works with any language whose VS Code extension provides Call Hierarchy. Branch labels are read by a built-in scanner that is tuned for C-like syntax: **C, C++, Java, C#, JavaScript and TypeScript**.
 
 ## Requirements
-Callee resolution uses VS Code's call hierarchy, so the language needs an extension that provides it.
-For C/C++ use a C/C++ language extension that provides call hierarchy, or clangd, with `compile_commands.json` / include paths set up.
-Branch labels use a built-in scanner for C-like languages (C, C++, Java, C#, JS/TS).
 
-## Limitations
-- Ternary operators (`a ? f() : g()`) are not treated as branches.
-- For preprocessor groups, only the arm that contains the call is used, or the first arm when the call comes after the
-  group. The other arms are ignored when reading the structure.
+- VS Code 1.85 or newer.
+- A language extension that provides Call Hierarchy for your language (for C and C++, the C/C++ extension or clangd), with the project indexed.
 
 ## Privacy
-- Everything runs locally. The extension makes no network requests.
-- The graph webview has a strict Content Security Policy that only allows the extension's own scripts and styles.
-- Source code is read only by your local language server and the local branch scanner.
 
-## Develop
+- Everything runs locally. The extension makes no network requests and collects no telemetry.
+- The graph view has a strict Content Security Policy. It allows only the extension's own scripts and styles.
+- Your source code is read only by your local language server and the local branch scanner.
+
+## Limitations
+
+- Ternary operators (`a ? f() : g()`) are not treated as branches.
+- Only the preprocessor arm that contains the call is used to read the structure, or the first arm when the call comes after the group. The other arms are ignored for that reading.
+- What appears on the map depends on the language server's index. If calls into headers are missing, check the include paths or `compile_commands.json`.
+
+## Support
+
+If Call Map saves you time, you can [buy me a coffee](https://buymeacoffee.com/aswnsnkr). It helps keep the project going.
+
+Found a bug or have an idea? Open an issue at https://github.com/aswnsnkr/call-map-vscode-plugin/issues.
+
+## Development
+
 ```
 npm install
 npm test            # compile + branch-scanner tests
 ```
-Press F5 in VS Code to run it in an Extension Development Host. `npm run package` builds a `.vsix`.
+
+Press F5 in VS Code to run the extension in an Extension Development Host. `npm run package` builds a `.vsix`.
+
+The `demo/` folder holds a small, original C project used to produce the screenshots. Open it in a workspace with a call-hierarchy language server to try the map. Start from `Hub_process` in `demo/main.c`.
+
+For the architecture, message protocol, scanner rules and release steps, read [AGENTS.md](AGENTS.md).
 
 ### Trying the graph UI without VS Code
+
 ```
 node test/genMock.js --dir path/to/sources path/to/file.c FunctionA FunctionB ...
 python -m http.server 8765
 ```
-then open http://localhost:8765/test/harness.html.
 
-`test/mock-data.js` is generated from your own sources by `test/genMock.js` and is git-ignored. Never commit it:
-it can contain excerpts of third-party code.
+Then open http://localhost:8765/test/harness.html. `test/mock-data.js` is generated from your own sources and is git-ignored. Never commit it: it can contain excerpts of third-party code.
 
 ## Release
-Publishing uses **Marketplace Trusted Publishing** (OIDC), so no personal access token is stored in the repository.
 
-One-time setup:
-1. Create the publisher `aswnsnkr` at https://marketplace.visualstudio.com/manage.
-2. Under that publisher, open **Trusted Publishing** → **Create policy** with:
-   - Owner: `aswnsnkr`
-   - Repository: `call-map-vscode-plugin`
-   - Workflow: `publish.yml`
-   - Environment: (leave empty)
-3. Optional: add the repository secret `OVSX_PAT` (an Open VSX access token) to also publish to Open VSX.
+Publishing uses **Marketplace Trusted Publishing** (OIDC), so no personal access token is stored in the repository. The `publish.yml` workflow runs on `v*` tags. To release, bump `version` in `package.json` and `package-lock.json`, add a section to `CHANGELOG.md`, commit, and push a tag such as `vX.Y.Z`. AGENTS.md section 7 has the one-time setup and the full steps.
 
-To release:
-1. Bump `version` in `package.json` and add a section to `CHANGELOG.md`.
-2. Commit, then push a tag such as `vX.Y.Z`.
-3. The `Publish` workflow tests and packages the extension, publishes it to the Marketplace, and attaches the `.vsix`
-   to a GitHub Release.
+## License
+
+MIT. See [LICENSE](LICENSE).

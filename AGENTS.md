@@ -14,7 +14,7 @@ Features:
 - Click a card to expand or collapse what it calls. Click the ↑ badge on its top edge to show or hide who calls it.
 - Hover a line to see the branch condition on it. The tooltip lists every call site with its full branch path. Click a line to jump to the call.
 - Cross-file resolution through the language server.
-- Group by file (a box per source file), layout direction Auto / top-down / left-right, search, Fit, Expand level, Reset, PNG export.
+- Group by file (a box per source file), a file menu that shows or hides whole files, layout direction Auto / top-down / left-right, search, Fit, Expand level, Reset, PNG export.
 - Ctrl/Cmd+click or right-click a card to open its definition. Hover a card to highlight every path from the start function down to it.
 - Liquid-glass UI. Always dark, independent of the VS Code theme.
 
@@ -110,12 +110,13 @@ interface NodeData {
   name: string;      // item.name
   detail: string;    // item.detail (signature), '' if none
   file: string;      // basename of item.uri.fsPath
+  path: string;      // file path: relative to its workspace folder if inside one, else the full fsPath; forward slashes
   line: number;      // 1-based line of selectionRange.start
   external: boolean; // outside every workspace folder: shown, never expanded
 }
 ```
 
-`external` is always false when no workspace folder is open.
+`external` is always false when no workspace folder is open. `path` is built by `filePath(uri)`. It keeps two files with the same basename apart. The webview falls back to `file` when `path` is missing.
 
 - `SiteData`, one call site inside a function:
 
@@ -146,7 +147,9 @@ default-src 'none'; img-src {cspSource} data: blob:; style-src {cspSource} 'unsa
 
 The two scripts, `dagre.min.js` then `media/main.js`, both carry the nonce. `TOOLBAR` is inserted verbatim into `<body>`, followed by the `#cy` and `#tooltip` elements and the help bar, which all live in the same string.
 
-The element ids that must match in both toolbar copies are: `toolbar`, `btn-fit`, `btn-dir`, `btn-expand`, `btn-reset`, `btn-group`, `btn-png`, `search`, `status`, `cy`, `tooltip`, `help`. The `legend` element is created by main.js and is not in `TOOLBAR`. The harness adds a `select#pick` for choosing mock roots; it does not exist in the product.
+The element ids that must match in both toolbar copies are: `toolbar`, `btn-fit`, `btn-dir`, `btn-expand`, `btn-reset`, `group-wrap`, `btn-group`, `file-menu`, `fm-group`, `file-all`, `file-list`, `btn-png`, `search`, `status`, `cy`, `tooltip`, `help`. The `legend` element is created by main.js and is not in `TOOLBAR`. The harness adds a `select#pick` for choosing mock roots; it does not exist in the product.
+
+The file menu (`#file-menu`) is a child of `#group-wrap`. While it is open, main.js moves it to `<body>`, because the toolbar's `overflow-x: auto` and its backdrop filter would clip or contain a floating panel. It goes back into `#group-wrap` when it closes.
 
 ### 4.2 Branch scanner (`src/branchContext.ts`)
 
@@ -270,6 +273,7 @@ The script is one IIFE. It calls `acquireVsCodeApi()` once and posts `ready` at 
 - `nodes: Map<id, n>`. Each `n` holds `d` (the `NodeData`), `state`, `inState`, `out` and `in` (sets of edge ids), plus its drawing and layout fields (`el`, `x`, `y`, `w`, `h`, `fs`, `match`).
 - `state` for callees: `collapsed` | `loading` | `expanded` | `leaf` | `error`. A card starts as `leaf` if `d.external` is true. An expansion that returns no calls also gives `leaf`.
 - `inState` for callers: `collapsed` | `loading` | `expanded` | `none` | `error`.
+- File filter. `fileKey(d) = d.path || d.file` identifies a file everywhere (colours, group parents, legend, menu). `hiddenFiles: Set<fileKey>` holds the files the menu hides. `knownFiles` remembers the files seen so far. `hideNewFiles` is set by "Unselect all", so that files which appear later start hidden. `isVisible(n)` is true for the start card, and for every card whose file is not hidden. Hidden cards and the edges touching them are left out of the dagre layout and are given `display: none`. The model is not changed by the filter, so `pruneUnreachable()` still uses all nodes, and re-selecting a file brings its cards back. `hiddenFiles` is reset at `init`.
 - `edges: Map<id, e>`. The id is `` `${s}->${t}` ``. Each edge has `sites`, `kind` (`always` | `cond` | `loop`), and `owners: Set<string>`.
 - An edge lives as long as it has at least one owner. `'out:' + parentId` is added when a parent's callees are expanded. `'in:' + childId` is added when a child's callers are expanded. One edge can have both.
 - `edgeKind(sites)` first classifies each site. A site with no steps is `always`. A site whose steps are all loops is `loop`. Any other site is `cond`. If every site has the same class, the edge takes it. Otherwise it is `always` if any site is `always`, and `cond` if not.
@@ -286,7 +290,9 @@ The script is one IIFE. It calls `acquireVsCodeApi()` once and posts `ready` at 
 4. redraws the edges with the `moving` class (hidden for 330 ms while they are re-routed);
 5. updates the legend and fits the view. If the fit scale is at least 0.6 it fits the whole graph. Otherwise it fits the focus card and its direct neighbours.
 
-`runDagre(dir)` builds `dagre.graphlib.Graph({ compound: groupByFile })` with `rankdir: dir`, `nodesep: 28`, `ranksep: 64`, `edgesep: 16`, `marginx: 30`, `marginy: 40` and `ranker: 'network-simplex'`. Each edge has `minlen: 1`. With grouping on, each card gets a parent node `file:<basename>`.
+`runDagre(dir)` builds `dagre.graphlib.Graph({ compound: groupByFile })` with `rankdir: dir`, `nodesep: 28`, `ranksep: 64`, `edgesep: 16`, `marginx: 30`, `marginy: 40` and `ranker: 'network-simplex'`. Each edge has `minlen: 1`. Only visible cards and the edges between two visible cards go into the graph. With grouping on, each card gets a parent node `file:<fileKey>`.
+
+`layout()` begins with `refreshFileLabels()`. It sets a short name per file (`fileLabel(d)`). That is the basename, or, when several files on the map share a basename, the shortest trailing path that tells them apart (`edma/driver.c`, `udma/driver.c`). The card's top line, the group box, the legend and the menu use it. The full `path` is in the card's tooltip.
 
 `chooseDir()` applies to `dirMode === 'auto'`. It lays out both `TB` and `LR`, computes each one's fit scale `min(W / w, H / h)`, and picks `LR` only if its scale is more than 10% better. Auto therefore runs dagre three times per update (two in `chooseDir`, one in `layout`). A fixed direction runs it once. The direction button cycles `Auto → TB → LR → Auto`.
 
@@ -295,9 +301,17 @@ The script is one IIFE. It calls `acquireVsCodeApi()` once and posts `ready` at 
 - Each card is `g.node[data-id]`. Its `inner` group is shifted 8 px down. It contains `rect.card` (rounded, `rx` 14), `rect.shine`, `rect.stripe` (a 3 px file-colour bar), `text.top` (`file:line`), `text.name` (`name()`), the callee badge `g.badge` on the bottom edge (`+`, `−`, `…`, `!`), and the caller badge `g.badge.badge-up` on the top edge (`↑`, `−`, `…`, `!`). The caller badge gets the class `can` when it is collapsed.
 - Card classes: `cat-root`, `cat-expanded`, `cat-leaf`, `cat-collapsed`, plus `loading`, `error`, `focus` (the card most recently expanded or collapsed, drawn amber), and `match` (search).
 - Edges are quadratic curves through dagre's points (`curve`). A transparent 14 px `hit` path receives the pointer. Edge classes are `edge <kind>`, `focus-out` (leaving the focus card), and `cross` (the two cards are in different files).
-- Stripe colour: `fileColor(file)`. Files take colours from a 10-entry palette in first-seen order, cycling, and keep them for the life of the panel. External cards use `#9a9a9a`.
+- Stripe colour: `fileColor(fileKey(d))`. Files take colours from a 10-entry palette in first-seen order, cycling, and keep them for the life of the panel. External cards use `EXTERNAL` (`#9a9a9a`).
 
-**Group by file.** With `groupByFile` on, the dagre graph is compound. Each `file:` parent becomes a rounded `rect.group` with the file name as its label, stroked in the file colour. In `layout()` there is a special case for a file named `(external)`. That name comes only from the mock generator. Product external nodes are grouped under their basename.
+**Group by file.** With `groupByFile` on, the dagre graph is compound. Each `file:` parent becomes a rounded `rect.group` with `fileLabel` as its label, stroked in the file colour. In `layout()` there is a special case for a file key named `(external)`. That key comes only from the mock generator. Product external nodes are grouped under their path.
+
+**Group by file menu.** The `#btn-group` button opens `#file-menu` (`openFileMenu`, `closeFileMenu`, `renderFileMenu`). The menu has three parts:
+
+- a checkbox row "Group by file", which is the old toggle (`#fm-group`). The button gets class `on` while it is on;
+- a header "Show files" with `#file-all`. It reads "Unselect all" when every file row is ticked, and "Select all" otherwise. "Unselect all" hides every file except the start card's, and files that appear later start hidden too. "Select all" shows every file again and clears that rule;
+- one row per file on the map (`fileList(() => true)`): a checkbox, the file colour dot, `fileLabel`, and the number of cards of that file. Rows are sorted by label and show the full path as their `title`. The start card's file row is disabled and always ticked ("Start function, always shown").
+
+Changing a checkbox calls `setFileShown` and then `applyFileFilter()`, which runs `layout()` and updates the status line. The menu closes on a click outside it, on Escape, and on the button. The menu is re-rendered at every `layout()` while it is open. The status line reads `N functions shown · M hidden by file filter` when M is greater than 0. The file filter does not affect `pruneUnreachable()`, `hoverNode()` counts, or the sizes of the start card.
 
 **Interactions.** Clicks are handled on `pointerup` with `elementFromPoint`. A drag of 4 px or more pans and never clicks.
 
@@ -320,14 +334,14 @@ Toolbar:
 - **Direction** cycles the layout mode (section 4.3, Layout).
 - **Expand level** expands every collapsed card once, in the current mode.
 - **Reset** removes every card except the root, collapses the root, and expands it again in the current mode.
-- **Group by file** toggles grouping and re-lays out.
+- **Group by file** opens the file menu (section 4.3, Group by file menu).
 - **Export PNG** posts `savePng`.
 
-**Legend.** `#legend` is an HTML element that `main.js` creates and styles through [media/style.css](media/style.css). It explains the card and line styles and lists the files, excluding external ones. A click folds it to its title. It starts open only when `window.innerWidth > 900`.
+**Legend.** `#legend` is an HTML element that `main.js` creates and styles through [media/style.css](media/style.css). It explains the card and line styles and lists the visible files, excluding external ones, with `fileLabel` and the path as a tooltip. A click folds it to its title. It starts open only when `window.innerWidth > 900`.
 
-**PNG export (`exportPng`).** The SVG is cloned. Its size is set to the graph bounds plus 20 px of padding, and the viewport is offset by that padding. Transitions and `moving` classes are removed, and a `#0b0f17` background rectangle is inserted. The clone is drawn onto a canvas at 2x through an `Image` with an SVG data URL. The canvas is posted as `savePng`. The whole graph is exported, not just the visible part. HTML chrome (toolbar, legend, tooltip) is not in the SVG, so it is not exported.
+**PNG export (`exportPng`).** The SVG is cloned. Cards and lines hidden by the file filter are removed from the clone. The clone's size is set to the graph bounds plus 20 px of padding, and the viewport is offset by that padding. Transitions and `moving` classes are removed, and a `#0b0f17` background rectangle is inserted. The clone is drawn onto a canvas at 2x through an `Image` with an SVG data URL. The canvas is posted as `savePng`. The whole visible graph is exported, not just the part in view. HTML chrome (toolbar, legend, tooltip, file menu) is not in the SVG, so it is not exported.
 
-**Search.** Sets `match` on the matching cards, re-applies their classes, and fits them with `fitTo(boxOf(hits), 80)`.
+**Search.** Sets `match` on the matching visible cards, re-applies their classes, and fits them with `fitTo(boxOf(hits), 80)`. Hidden cards never match.
 
 ### 4.4 Styling
 
@@ -335,7 +349,7 @@ Styles are split by purpose:
 
 | Where | Styles |
 |---|---|
-| [media/style.css](media/style.css) | HTML only: `html, body` (aurora background), `#toolbar` and its buttons (`#btn-fit` is the primary button, `button.on` marks a toggle), `#search`, `#status`, `#cy`, `#legend` (`.closed`, `.title`, `.sep`, `.head`), `#tooltip`, `#help`. |
+| [media/style.css](media/style.css) | HTML only: `html, body` (aurora background), `#toolbar` and its buttons (`#btn-fit` is the primary button, `button.on` marks a toggle), `#search`, `#status`, `#cy`, `#legend` (`.closed`, `.title`, `.sep`, `.head`), `#file-menu` (`.fm-row`, `.fm-group`, `.fm-head`, `#file-list`), `#tooltip`, `#help`. |
 | `svgStyles()` in [media/main.js](media/main.js) | Everything drawn in the graph: `.node`, `.card`, `.cat-*`, `.focus`, `.match`, `.error`, `.loading`, badges, `.group`, `.edge` (`.cond` dashed, `.loop` dotted, `.focus-out`, `.hl`), `.dimmed`, `#pill`. It is embedded in the SVG, so PNG export keeps it. |
 
 Gradients (`g-glass`, `g-root`, `g-exp`, `g-focus`, `g-rim`, `g-rim-teal`, `g-rim-amber`) and filters (`glow-teal`, `glow-amber`, `card-shadow`) are created in `<defs>` by JavaScript.
@@ -411,11 +425,11 @@ node test/genMock.js [--dir <folder>]... [--out <file.js>] <file.c> <rootFunctio
 python -m http.server 8765
 ```
 
-Then open `http://localhost:8765/test/harness.html?root=<file.c>%23<Function>&mode=callers` (or `mode=callees`).
+Then open `http://localhost:8765/test/harness.html?root=<relative/path/file.c>%23<Function>&mode=callers` (or `mode=callees`).
 
 - `genMock.js` requires `out/branchContext.js`, so compile first.
 - `--dir` can be repeated. Every `.c` file under each folder is indexed, so calls can resolve across files. `--out` defaults to `test/mock-data.js`, which is git-ignored. Keep any output inside an ignored location.
-- `root` must match a root id exactly. The id is `<basename of the file>#<FunctionName>`, for example `foo.c#main`. If it matches no root, `init` is sent with an undefined root and the page's script throws.
+- `root` must match a root id exactly. The id is `<path relative to the common folder of the indexed files>#<FunctionName>`, for example `src/foo.c#main`. If it matches no root, `init` is sent with an undefined root and the page's script throws.
 - The harness has no CSP. Its fake `acquireVsCodeApi` answers `ready`, `expand` and `expandCallers` from the generated `MOCK` object.
 
 **Mock versus product.** Only `branchContext` is shared between them.
@@ -515,7 +529,8 @@ git push origin vX.Y.Z
 - **Each command opens a new panel.** Panels are not reused, and the `items` map belongs to one panel. `retainContextWhenHidden` keeps each webview alive, which costs memory.
 - **Layout cost.** The maintainer measured dagre at about 30 ms for 50 nodes, 80 ms for 200, 240 ms for 500 and 840 ms for 1000. These numbers were not re-measured for this guide. Auto runs three layouts per update (section 4.3).
 - **Glass effects are GPU-heavy.** `backdrop-filter`, the SVG blur and glow filters, and drop shadows can be slow on low-end PCs.
-- **File colours use the basename.** Two files with the same name in different folders share a stripe colour and a group box.
+- **File identity is the path.** Cards, colours, group boxes and the file menu are keyed by `fileKey` (`path`). Two files that share a basename are told apart by `fileLabel`. Data without `path` falls back to the basename, so old data still shows the old behaviour.
+- **The file menu is moved to `<body>` while open.** Keep that in mind when you change its CSS. Rules that depend on `#toolbar` do not reach it. Style it under `#file-menu`.
 - **Harness roots** must match `basename#Function` exactly (section 6.3).
 - **CSP styles.** Styles allow `'unsafe-inline'`, because the legend swatches use inline styles. Scripts never do.
 
@@ -546,3 +561,5 @@ These are ideas only. None of them exists in the code.
 | card | The on-screen box of one function node. |
 | external | A function outside the workspace folders. Shown as a grey leaf that cannot be expanded. |
 | fnStart | The offset of the function start, where the scanner begins. |
+| file key | A file's identity on the map: its `path`, or its basename for older data (`fileKey`). |
+| file filter | The file menu's hiding of whole files. Hidden cards are left out of the layout and not drawn. The model keeps them. |

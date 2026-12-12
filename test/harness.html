@@ -16,7 +16,14 @@
   <button id="btn-dir" title="Switch between top-down and left-right">↕ Top-down</button>
   <button id="btn-expand" title="Expand every collapsed function one level">Expand level</button>
   <button id="btn-reset" title="Collapse back to the starting function">Reset</button>
-  <button id="btn-group" title="Draw a box around the functions of each source file">Group by file</button>
+  <span id="group-wrap">
+    <button id="btn-group" title="Group by file, and choose which files are shown">Group by file ▾</button>
+    <div id="file-menu" hidden>
+      <label class="fm-row fm-group"><input type="checkbox" id="fm-group"> Group by file</label>
+      <div class="fm-head"><span>Show files</span><button id="file-all" type="button">Select all</button></div>
+      <div id="file-list"></div>
+    </div>
+  </span>
   <button id="btn-png" title="Save the map as a PNG image">Export PNG</button>
   <input id="search" type="search" placeholder="Find function…">
   <span id="status"></span>
@@ -47,5 +54,73 @@
 </script>
 <script src="../node_modules/dagre/dist/dagre.min.js"></script>
 <script src="../media/main.js"></script>
+<script>
+  // Screenshot hook used by test/shots.js (harness only, not part of the product).
+  // Steps: expand, callers, dir, group/menu, legend, hover, then fit unless hover is set.
+  // Sets document.title to READY when done, or ERROR: ... on failure.
+  (function () {
+    const p = new URLSearchParams(location.search);
+    const list = (k) => (p.get(k) || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const $ = (id) => document.getElementById(id);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const cardOf = (name) => [...document.querySelectorAll('.node')].find((g) => g.querySelector('.name')?.textContent === name + '()');
+    const centre = (el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+    function click(el) {
+      const { x, y } = centre(el);
+      const init = { bubbles: true, cancelable: true, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: x, clientY: y };
+      el.dispatchEvent(new PointerEvent('pointerdown', init));
+      el.dispatchEvent(new PointerEvent('pointerup', init));
+    }
+    function hover(spec) {
+      const [a, b] = spec.split('->');
+      const ca = cardOf(a), cb = cardOf(b);
+      if (!ca || !cb) throw new Error('hover: no card for ' + spec);
+      const id = ca.dataset.id + '->' + cb.dataset.id;
+      const edge = [...document.querySelectorAll('.edge')].find((e) => e.dataset.id === id);
+      if (!edge) throw new Error('hover: no edge ' + id);
+      const path = [...edge.querySelectorAll('path')].find((x) => x.getAttribute('class') !== 'hit');
+      const frac = Math.min(1, Math.max(0, Number(p.get('at')) || 0.6)); // point along the edge, 0 = source
+      const pt = path.getPointAtLength(path.getTotalLength() * frac).matrixTransform(path.getScreenCTM());
+      const init = { bubbles: true, cancelable: true, clientX: pt.x, clientY: pt.y };
+      edge.dispatchEvent(new MouseEvent('mouseover', init));
+      edge.dispatchEvent(new MouseEvent('mousemove', init));
+    }
+    (async () => {
+      if (p.get('shot') === '1') $('pick').style.display = 'none';
+      await wait(900);
+      for (const n of list('expand')) {
+        const g = cardOf(n); if (!g) throw new Error('expand: no card ' + n);
+        click(g); await wait(700);
+      }
+      for (const n of list('callers')) {
+        const g = cardOf(n); if (!g) throw new Error('callers: no card ' + n);
+        click(g.querySelector('.badge-up')); await wait(700);
+      }
+      if (p.get('dir')) {
+        const want = p.get('dir') === 'LR' ? 'Left-right' : 'Top-down';
+        for (let i = 0; i < 3 && !$('btn-dir').textContent.includes(want); i++) { $('btn-dir').click(); await wait(700); }
+      }
+      if (p.get('group') === '1') {
+        $('btn-group').click(); await wait(200);
+        if (!$('fm-group').checked) $('fm-group').click();
+        await wait(200);
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        await wait(700);
+      }
+      if (p.get('menu') === '1') { $('btn-group').click(); await wait(700); }
+      if (p.get('legend') === '1') {
+        const L = $('legend');
+        if (L && L.classList.contains('closed')) { L.click(); await wait(300); }
+      }
+      if (p.get('legend') === '0') {
+        const L = $('legend');
+        if (L && !L.classList.contains('closed')) { L.click(); await wait(300); }
+      }
+      if (p.get('hover')) { hover(p.get('hover')); await wait(700); }
+      else { $('btn-fit').click(); await wait(700); }
+      document.title = 'READY';
+    })().catch((e) => { console.error(e); document.title = 'ERROR: ' + e.message; });
+  })();
+</script>
 </body>
 </html>

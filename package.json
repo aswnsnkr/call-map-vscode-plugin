@@ -2,9 +2,13 @@
   "name": "branch-call-map",
   "displayName": "Call Map – Branch-Aware Call Graph",
   "description": "Interactive, branch-aware function call map. Click a function to expand what it calls or who calls it.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "aswnsnkr",
   "license": "MIT",
+  "pricing": "Free",
+  "sponsor": {
+    "url": "https://buymeacoffee.com/aswnsnkr"
+  },
   "author": {
     "name": "aswnsnkr"
   },

@@ -23,12 +23,15 @@
   const HL = '#ffb547';
   const ACCENT = '#2ee6c5';
 
-  /** Stable colour per source file, used for the stripe on each card and the file groups. */
+  /** Identity of a source file on the map: its path (older data without `path` falls back to the basename). */
+  const fileKey = (d) => d.path || d.file;
+  /** Stable colour per file key, used for the stripe on each card and the file groups. */
   const fileColors = new Map();
   const PALETTE = ['#2ee6c5', '#8b7bff', '#4fb3ff', '#ff7a8a', '#b6f05a', '#ff9f43', '#f06bd8', '#5ce1e6', '#ffd84d', '#7cf0a0'];
-  function fileColor(file) {
-    if (!fileColors.has(file)) fileColors.set(file, PALETTE[fileColors.size % PALETTE.length]);
-    return fileColors.get(file);
+  const EXTERNAL = '#9a9a9a';
+  function fileColor(key) {
+    if (!fileColors.has(key)) fileColors.set(key, PALETTE[fileColors.size % PALETTE.length]);
+    return fileColors.get(key);
   }
 
   // ---------------- DOM ----------------
@@ -85,7 +88,11 @@
 
   const statusEl = document.getElementById('status');
   const tip = document.getElementById('tooltip');
-  const setStatus = (t) => (statusEl.textContent = t || '');
+  /** Status line; also says how many cards the file filter hides. */
+  const setStatus = (t) => {
+    const hidden = nodes.size - visibleCount();
+    statusEl.textContent = [t, hidden > 0 ? `${hidden} hidden by file filter` : ''].filter(Boolean).join(' · ');
+  };
   const legend = document.createElement('div');
   legend.id = 'legend';
   host.appendChild(legend);
@@ -109,13 +116,31 @@
   let rankDir = 'TB';
   let groupByFile = false;
   let graphBox = { x: 0, y: 0, w: 1, h: 1 };
+  // File filter (the Group by file menu). A card is shown unless its file is hidden; the start card always is.
+  const hiddenFiles = new Set();  // file keys hidden from the map
+  const knownFiles = new Set();   // file keys seen on the map so far
+  let hideNewFiles = false;       // after "Unselect all", files that appear later start hidden too
+  let rootFileKey = null;
+  let fileLabelMap = new Map();   // file key -> short label, see refreshFileLabels()
+  let fileMenuOpen = false;
 
   function addNode(d, state) {
     if (nodes.has(d.id)) return nodes.get(d.id);
+    noteFile(fileKey(d));
     const n = { d, state: state || (d.external ? 'leaf' : 'collapsed'), inState: 'collapsed', out: new Set(), in: new Set() };
     nodes.set(d.id, n);
     return n;
   }
+  /** A file seen for the first time starts hidden only after "Unselect all". */
+  function noteFile(key) {
+    if (knownFiles.has(key)) return;
+    knownFiles.add(key);
+    if (hideNewFiles && key !== rootFileKey) hiddenFiles.add(key);
+  }
+  const isVisible = (n) => n.d.id === rootId || !hiddenFiles.has(fileKey(n.d));
+  const visibleNodes = () => [...nodes.values()].filter(isVisible);
+  const edgeVisible = (e) => isVisible(nodes.get(e.s)) && isVisible(nodes.get(e.t));
+  const visibleCount = () => visibleNodes().length;
   /** owner: 'out:'+parent when the parent's callees were expanded, 'in:'+child when the child's callers were. */
   function addEdge(s, t, c, owner) {
     const id = `${s}->${t}`;
@@ -172,8 +197,33 @@
   // ---------------- sizing ----------------
   const ctx = document.createElement('canvas').getContext('2d');
   const textW = (t, font) => ((ctx.font = font), ctx.measureText(t).width);
-  const where = (d) => (d.line ? `${d.file}:${d.line}` : d.file);
+  const where = (d) => (d.line ? `${fileLabel(d)}:${d.line}` : fileLabel(d));
   const nameOf = (d) => `${d.name}()`;
+  /**
+   * Short name per file on the map: the basename, or where several files share it, the shortest
+   * trailing path that tells them apart (edma/driver.c and udma/driver.c). Recomputed at each layout.
+   */
+  function refreshFileLabels() {
+    const byBase = new Map(); // basename -> Set of file keys
+    for (const n of nodes.values()) {
+      if (!byBase.has(n.d.file)) byBase.set(n.d.file, new Set());
+      byBase.get(n.d.file).add(fileKey(n.d));
+    }
+    fileLabelMap = new Map();
+    for (const keySet of byBase.values()) {
+      const keys = [...keySet];
+      for (const key of keys) {
+        const segs = key.split('/');
+        let label = key;
+        for (let i = 1; i <= segs.length; i++) {
+          const suffix = segs.slice(-i).join('/');
+          if (keys.every((o) => o === key || o.split('/').slice(-i).join('/') !== suffix)) { label = suffix; break; }
+        }
+        fileLabelMap.set(key, label);
+      }
+    }
+  }
+  const fileLabel = (d) => fileLabelMap.get(fileKey(d)) || d.file;
 
   /** Bigger cards for the start function and for functions that call many others. */
   function scaleOf(n) {
@@ -220,7 +270,7 @@
     n.rect.setAttribute('width', n.w);
     n.rect.setAttribute('height', n.h);
     n.shine.setAttribute('width', n.w - 20);
-    const stripeColor = n.d.external ? '#9a9a9a' : fileColor(n.d.file);
+    const stripeColor = n.d.external ? EXTERNAL : fileColor(fileKey(n.d));
     n.stripe.setAttribute('height', n.h - 16);
     n.stripe.setAttribute('fill', stripeColor);
     n.stripe.style.filter = `drop-shadow(0 0 4px ${stripeColor})`;
@@ -266,7 +316,7 @@
       e.path = el('path', { class: 'line' }, e.el);
       e.hit = el('path', { class: 'hit' }, e.el);
     }
-    const cross = nodes.get(e.s).d.file !== nodes.get(e.t).d.file;
+    const cross = fileKey(nodes.get(e.s).d) !== fileKey(nodes.get(e.t).d);
     e.el.setAttribute('class', ['edge', e.kind, e.s === focusId && 'focus-out', cross && 'cross'].filter(Boolean).join(' '));
     const d = curve(points);
     e.path.setAttribute('d', d);
@@ -291,21 +341,23 @@
     const g = new dagre.graphlib.Graph({ compound: groupByFile });
     g.setGraph({ rankdir: dir, nodesep: 28, ranksep: 64, edgesep: 16, marginx: 30, marginy: 40, ranker: 'network-simplex' });
     g.setDefaultEdgeLabel(() => ({}));
-    for (const n of nodes.values()) {
+    for (const n of visibleNodes()) {
       measure(n);
       g.setNode(n.d.id, { width: n.w, height: boxH(n) }); // +8 above and below for the expand badges
       if (groupByFile) {
-        const gid = 'file:' + n.d.file;
-        if (!g.hasNode(gid)) g.setNode(gid, { label: n.d.file });
+        const key = fileKey(n.d);
+        const gid = 'file:' + key;
+        if (!g.hasNode(gid)) g.setNode(gid, { label: key });
         g.setParent(n.d.id, gid);
       }
     }
-    for (const e of edges.values()) g.setEdge(e.s, e.t, { minlen: 1 });
+    for (const e of edges.values()) if (edgeVisible(e)) g.setEdge(e.s, e.t, { minlen: 1 });
     dagre.layout(g);
     return g;
   }
 
   function layout(focus, growFrom) {
+    refreshFileLabels();
     rankDir = chooseDir();
     updateDirButton();
     const g = runDagre(rankDir);
@@ -318,19 +370,21 @@
       for (const gid of g.nodes().filter((id) => id.startsWith('file:'))) {
         const c = g.node(gid);
         if (!c || c.width === undefined) continue;
-        const file = gid.slice(5);
-        const col = file === '(external)' ? '#9a9a9a' : fileColor(file);
+        const key = gid.slice(5);
+        const col = key === '(external)' ? EXTERNAL : fileColor(key);
         const x = c.x - c.width / 2 - 8, y = c.y - c.height / 2 - 22;
         el('rect', { x, y, width: c.width + 16, height: c.height + 30, rx: 16, class: 'group', stroke: col }, layerGroups);
         const t = el('text', { x: x + 10, y: y + 14, class: 'group-label', fill: col }, layerGroups);
-        t.textContent = file;
+        t.textContent = fileLabelMap.get(key) || key;
       }
     }
 
     const origin = growFrom && nodes.get(growFrom);
     for (const n of nodes.values()) {
+      if (!isVisible(n)) { if (n.el) n.el.style.display = 'none'; continue; }
       const p = g.node(n.d.id);
       const isNew = !n.el;
+      if (n.el) n.el.style.display = '';
       drawNode(n);
       const tx = p.x - n.w / 2, ty = p.y - boxH(n) / 2;
       if (isNew) {
@@ -351,7 +405,9 @@
     layerEdges.classList.add('moving');
     layerGroups.classList.add('moving');
     for (const e of edges.values()) {
+      if (!edgeVisible(e)) { if (e.el) e.el.style.display = 'none'; continue; }
       const ge = g.edge(e.s, e.t);
+      if (e.el) e.el.style.display = '';
       if (ge && ge.points) drawEdge(e, ge.points);
     }
     clearTimeout(layout.t);
@@ -361,6 +417,7 @@
     }, 330);
 
     updateLegend();
+    renderFileMenu();
 
     // fit everything if that stays readable, else zoom to the focused card and its neighbours
     const W = svg.clientWidth, H = svg.clientHeight;
@@ -373,7 +430,7 @@
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
     for (const id of ids) {
       const n = nodes.get(id);
-      if (!n || n.x === undefined) continue;
+      if (!n || n.x === undefined || !isVisible(n)) continue;
       x1 = Math.min(x1, n.x - n.w / 2); x2 = Math.max(x2, n.x + n.w / 2);
       y1 = Math.min(y1, n.y - boxH(n) / 2); y2 = Math.max(y2, n.y + boxH(n) / 2);
     }
@@ -480,8 +537,8 @@
     }
     parent.state = msg.children.length ? 'expanded' : 'leaf';
     focusId = parent.d.id;
-    const files = new Set([...nodes.values()].map((n) => n.d.file));
-    setStatus(`${parent.d.name}: ${msg.children.length} callee${msg.children.length === 1 ? '' : 's'} · ${nodes.size} functions in ${files.size} file${files.size === 1 ? '' : 's'}`);
+    const files = new Set(visibleNodes().map((n) => fileKey(n.d)));
+    setStatus(`${parent.d.name}: ${msg.children.length} callee${msg.children.length === 1 ? '' : 's'} · ${visibleCount()} functions in ${files.size} file${files.size === 1 ? '' : 's'}`);
     layout(parent, parent.d.id);
   }
 
@@ -489,7 +546,7 @@
     n.state = 'collapsed';
     removeOwned('out:' + n.d.id);
     focusId = n.d.id;
-    setStatus(`${nodes.size} functions shown`);
+    setStatus(`${visibleCount()} functions shown`);
     layout(n);
   }
 
@@ -513,7 +570,7 @@
     target.inState = callers.length ? 'expanded' : 'none';
     focusId = target.d.id;
     const k = callers.length;
-    setStatus(`${target.d.name}: called by ${k} function${k === 1 ? '' : 's'} · ${nodes.size} functions shown`);
+    setStatus(`${target.d.name}: called by ${k} function${k === 1 ? '' : 's'} · ${visibleCount()} functions shown`);
     layout(target, target.d.id);
   }
 
@@ -521,7 +578,7 @@
     n.inState = 'collapsed';
     removeOwned('in:' + n.d.id);
     focusId = n.d.id;
-    setStatus(`${nodes.size} functions shown`);
+    setStatus(`${visibleCount()} functions shown`);
     layout(n);
   }
 
@@ -578,7 +635,7 @@
     mark(ids, eids);
     const d = n.d;
     const calls = `\n<span class="muted">calls ${n.out.size} · called by ${n.in.size} on this map</span>`;
-    showTip(e, `<b>${esc(d.name)}</b>\n<span class="muted">${esc(d.detail || '')}\n${esc(where(d))}</span>${calls}`);
+    showTip(e, `<b>${esc(d.name)}</b>\n<span class="muted">${esc(d.detail || '')}\n${esc(where(d))}\n${esc(d.path || d.file)}</span>${calls}`);
   }
 
   /** Hovering a line: show its condition on the line, and every call site in the tooltip. */
@@ -595,7 +652,7 @@
     pill.setAttribute('display', '');
     placePill(e);
     const s = nodes.get(ed.s).d, t = nodes.get(ed.t).d;
-    const fileNote = s.file !== t.file ? `\n<span class="muted">${esc(s.file)} → ${esc(t.file)}</span>` : '';
+    const fileNote = fileKey(s) !== fileKey(t) ? `\n<span class="muted">${esc(fileLabel(s))} → ${esc(fileLabel(t))}</span>` : '';
     const lines = ed.sites.map((x) => `<span class="muted">line ${x.line + 1}</span>  ${esc(x.full)}`).join('\n');
     showTip(e, `<b>${esc(s.name)} → ${esc(t.name)}</b>${fileNote}\n${lines}`);
   }
@@ -642,7 +699,7 @@
     const sw = (bg, border) => `<i style="background:${bg};border-color:${border}"></i>`;
     const upSw = `<i style="background:#2ee6c5;border-color:#2ee6c5;color:#04201b;border-radius:50%;font:700 8px/1 ${UI_FONT};display:inline-flex;align-items:center;justify-content:center">↑</i>`;
     const line = (dash) => `<svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="rgba(255,255,255,0.6)" stroke-width="1.6" ${dash} stroke-linecap="round"/></svg>`;
-    const files = [...new Set([...nodes.values()].filter((n) => !n.d.external).map((n) => n.d.file))];
+    const files = fileList((n) => isVisible(n) && !n.d.external);
     legend.classList.toggle('closed', !legendOpen);
     legend.innerHTML = `
       <div class="title">${legendOpen ? '▾' : '▸'} Legend</div>
@@ -656,7 +713,7 @@
       <div>${line('stroke-dasharray="6 4"')}conditional</div>
       <div>${line('stroke-dasharray="1.5 3.5"')}in a loop</div>
       ${files.length ? '<div class="sep head">Files</div>' : ''}
-      ${files.map((f) => `<div><b style="background:${fileColor(f)}"></b>${esc(f)}</div>`).join('')}`;
+      ${files.map((f) => `<div title="${esc(f.path)}"><b style="background:${f.color}"></b>${esc(f.label)}</div>`).join('')}`;
   }
 
   // ---------------- toolbar ----------------
@@ -672,8 +729,8 @@
     $('btn-dir').title = 'Layout direction: Auto (picks what fits the panel) → Top-down → Left-right';
   }
   $('btn-expand').onclick = () => {
-    if (mode === 'callers') [...nodes.values()].filter((n) => n.inState === 'collapsed').forEach((n) => expandCallers(n));
-    else [...nodes.values()].filter((n) => n.state === 'collapsed').forEach((n) => expandCallees(n));
+    if (mode === 'callers') visibleNodes().filter((n) => n.inState === 'collapsed').forEach((n) => expandCallers(n));
+    else visibleNodes().filter((n) => n.state === 'collapsed').forEach((n) => expandCallees(n));
   };
   $('btn-reset').onclick = () => {
     for (const id of [...nodes.keys()]) if (id !== rootId) removeNode(id);
@@ -683,17 +740,119 @@
     if (mode === 'callers') expandCallers(root);
     else expandCallees(root);
   };
-  $('btn-group').onclick = () => {
-    groupByFile = !groupByFile;
-    $('btn-group').classList.toggle('on', groupByFile);
+  // ---------------- Group by file menu ----------------
+  /** One row per file: { key, label, path, color, count }, sorted by label. */
+  function fileList(filter) {
+    const m = new Map();
+    for (const n of nodes.values()) {
+      if (!filter(n)) continue;
+      const key = fileKey(n.d);
+      if (!m.has(key)) {
+        m.set(key, { key, label: fileLabel(n.d), path: n.d.path || n.d.file, color: n.d.external ? EXTERNAL : fileColor(key), count: 0 });
+      }
+      m.get(key).count++;
+    }
+    return [...m.values()].sort((a, b) => a.label.localeCompare(b.label));
+  }
+  const groupBtn = $('btn-group');
+  const groupWrap = $('group-wrap');
+  const fileMenu = $('file-menu');
+  const fileAllBtn = $('file-all');
+  const fileListEl = $('file-list');
+  const fmGroup = $('fm-group');
+  const isShownKey = (key) => key === rootFileKey || !hiddenFiles.has(key);
+
+  function openFileMenu() {
+    fileMenuOpen = true;
+    document.body.appendChild(fileMenu); // out of the toolbar, which clips whatever overflows it
+    fileMenu.hidden = false;
+    groupBtn.setAttribute('aria-expanded', 'true');
+    renderFileMenu();
+    placeFileMenu();
+  }
+  function closeFileMenu() {
+    if (!fileMenuOpen) return;
+    fileMenuOpen = false;
+    fileMenu.hidden = true;
+    groupBtn.setAttribute('aria-expanded', 'false');
+    groupWrap.appendChild(fileMenu);
+  }
+  /** Anchor the panel below the button, kept inside the window. */
+  function placeFileMenu() {
+    if (!fileMenuOpen) return;
+    const r = groupBtn.getBoundingClientRect();
+    const left = Math.min(r.left, window.innerWidth - fileMenu.offsetWidth - 8);
+    fileMenu.style.left = Math.max(8, left) + 'px';
+    fileMenu.style.top = (r.bottom + 6) + 'px';
+  }
+  function renderFileMenu() {
+    if (!fileMenuOpen) return;
+    fmGroup.checked = groupByFile;
+    const rows = fileList(() => true);
+    fileAllBtn.textContent = rows.every((r) => isShownKey(r.key)) ? 'Unselect all' : 'Select all';
+    fileListEl.textContent = '';
+    for (const r of rows) {
+      const row = document.createElement('label');
+      row.className = 'fm-row';
+      row.title = r.path;
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = isShownKey(r.key);
+      cb.disabled = r.key === rootFileKey;
+      if (cb.disabled) cb.title = 'Start function, always shown';
+      cb.onchange = () => setFileShown(r.key, cb.checked);
+      const dot = document.createElement('i');
+      dot.style.background = r.color;
+      const name = document.createElement('span');
+      name.textContent = r.label;
+      const count = document.createElement('em');
+      count.textContent = r.count;
+      row.append(cb, dot, name, count);
+      fileListEl.appendChild(row);
+    }
+  }
+  function setFileShown(key, shown) {
+    if (key === rootFileKey) return;
+    if (shown) hiddenFiles.delete(key); else hiddenFiles.add(key);
+    applyFileFilter();
+  }
+  function applyFileFilter() {
+    layout(nodes.get(focusId));
+    setStatus(`${visibleCount()} functions shown`);
+  }
+
+  groupBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (fileMenuOpen) closeFileMenu(); else openFileMenu();
+  };
+  // a click outside the panel, or Escape, closes it
+  document.addEventListener('pointerdown', (e) => {
+    if (fileMenuOpen && !fileMenu.contains(e.target) && !groupWrap.contains(e.target)) closeFileMenu();
+  }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeFileMenu(); });
+  fmGroup.onchange = () => {
+    groupByFile = fmGroup.checked;
+    groupBtn.classList.toggle('on', groupByFile);
     layout();
+  };
+  fileAllBtn.onclick = () => {
+    const rows = fileList(() => true);
+    if (rows.every((r) => isShownKey(r.key))) {
+      // unselect all: files that appear later start hidden as well
+      hideNewFiles = true;
+      for (const r of rows) if (r.key !== rootFileKey) hiddenFiles.add(r.key);
+    } else {
+      hideNewFiles = false;
+      hiddenFiles.clear();
+    }
+    applyFileFilter();
   };
   $('btn-png').onclick = exportPng;
   $('search').oninput = (e) => {
     const q = e.target.value.trim().toLowerCase();
     const hits = [];
     for (const n of nodes.values()) {
-      n.match = !!q && n.d.name.toLowerCase().includes(q);
+      n.match = !!q && isVisible(n) && n.d.name.toLowerCase().includes(q);
       if (n.match) hits.push(n.d.id);
       if (n.el) n.el.setAttribute('class', nodeClass(n));
     }
@@ -712,6 +871,8 @@
     const vp = clone.querySelector('#viewport');
     vp.style.transition = 'none';
     vp.style.transform = `translate(${pad}px,${pad}px)`;
+    // cards and lines hidden by the file filter stay out of the picture
+    clone.querySelectorAll('.node, .edge').forEach((x) => { if (x.style.display === 'none') x.remove(); });
     clone.querySelectorAll('.node').forEach((n) => (n.style.transition = 'none'));
     clone.querySelectorAll('.moving').forEach((x) => x.classList.remove('moving'));
     clone.insertBefore(el('rect', { width: W, height: H, fill: '#0b0f17' }), vp);
@@ -734,6 +895,11 @@
     switch (msg.type) {
       case 'init': {
         for (const id of [...nodes.keys()]) removeNode(id);
+        hiddenFiles.clear();
+        knownFiles.clear();
+        hideNewFiles = false;
+        rootFileKey = fileKey(msg.root);
+        closeFileMenu();
         mode = msg.mode === 'callers' ? 'callers' : 'callees';
         rootId = msg.root.id;
         focusId = rootId;
@@ -764,7 +930,7 @@
       }
     }
   });
-  window.addEventListener('resize', () => fitTo(graphBox));
+  window.addEventListener('resize', () => { fitTo(graphBox); placeFileMenu(); });
 
   // ---------------- styles (inside the SVG so the PNG export keeps them) ----------------
   function svgStyles() {
@@ -780,7 +946,7 @@
       .cat-collapsed .card { fill: url(#g-glass); stroke: url(#g-rim); }
       .cat-leaf .card { fill: url(#g-glass-dim); stroke: rgba(255,255,255,0.18); }
       .cat-leaf .name { fill: rgba(255,255,255,0.62); font-weight: 500; }
-      .node.focus .card { fill: url(#g-focus); stroke: url(#g-rim-amber); stroke-width: 1.6; filter: url(#glow-amber); }
+      .node.focus .card { fill: url(#g-focus);stroke: url(#g-rim-amber); stroke-width: 1.6; filter: url(#glow-amber); }
       .cat-root.focus .card { fill: url(#g-root); stroke: url(#g-rim-amber); filter: url(#glow-amber); }
       .node.match .card { stroke: #ffd84d; stroke-width: 2.5; }
       .node.error .card { stroke: #ff5a6e; stroke-width: 2; }

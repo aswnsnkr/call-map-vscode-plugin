@@ -17,3 +17,5 @@ tsconfig.json
 CONTRIBUTING.md
 AGENTS.md
 CLAUDE.md
+demo/**
+images/**

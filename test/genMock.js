@@ -27,6 +27,16 @@ if (!file || !roots.length) {
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) =>
   e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.c') ? [path.join(d, e.name)] : []);
 const files = [...new Set([path.resolve(file), ...dirs.flatMap((d) => walk(d)).map((f) => path.resolve(f))])];
+// file paths are shown relative to the folder all indexed files share
+const dirParts = files.map((f) => path.dirname(f).split(path.sep));
+let common = dirParts[0];
+for (const p of dirParts) {
+  let i = 0;
+  while (i < common.length && i < p.length && common[i] === p[i]) i++;
+  common = common.slice(0, i);
+}
+const commonDir = common.join(path.sep) || path.sep;
+const relPath = (f) => path.relative(commonDir, f).split(path.sep).join('/');
 
 // ---- index function definitions in every file ----
 /** name -> [def] ; def = { id, name, file, base, text, start, bodyStart, end, line, detail } */
@@ -50,7 +60,7 @@ for (const f of files) {
     }
     const base = path.basename(f);
     const def = {
-      id: `${base}#${name}`, name, file: f, base, text, code, lineOf,
+      id: `${relPath(f)}#${name}`, name, file: f, base, text, code, lineOf,
       start: m.index, bodyStart: open, end,
       line: lineOf(m.index + m[0].indexOf(name)),
       detail: m[0].slice(0, m[0].length - 1).replace(/\s+/g, ' ').trim(),
@@ -77,8 +87,8 @@ function resolve(name, fromFile) {
 }
 
 const nodeOf = (def, name) => def
-  ? { id: def.id, name: def.name, detail: def.detail, file: def.base, line: def.line + 1 }
-  : { id: `ext#${name}`, name, detail: 'not defined in the indexed sources', file: '(external)', line: 0, external: true };
+  ? { id: def.id, name: def.name, detail: def.detail, file: def.base, path: relPath(def.file), line: def.line + 1 }
+  : { id: `ext#${name}`, name, detail: 'not defined in the indexed sources', file: '(external)', path: '(external)', line: 0, external: true };
 
 // ---- outgoing calls of every definition ----
 const SKIP = new Set(['if', 'for', 'while', 'switch', 'return', 'sizeof', 'defined', 'do', 'else', 'case']);

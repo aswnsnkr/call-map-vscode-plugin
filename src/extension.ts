@@ -78,7 +78,8 @@ interface NodeData {
   id: string;
   name: string;
   detail: string;
-  file: string;
+  file: string;   // basename
+  path: string;   // workspace-relative (inside the workspace) or full path, forward slashes
   line: number;
   external: boolean;
 }
@@ -92,6 +93,12 @@ interface SiteData {
 
 const idOf = (item: vscode.CallHierarchyItem) =>
   `${item.uri.toString()}#${item.selectionRange.start.line}:${item.selectionRange.start.character}`;
+
+/** Workspace-relative path for files in the workspace, the full path otherwise; always forward slashes. */
+function filePath(uri: vscode.Uri): string {
+  const p = vscode.workspace.getWorkspaceFolder(uri) ? vscode.workspace.asRelativePath(uri, false) : uri.fsPath;
+  return p.replace(/\\/g, '/');
+}
 
 /**
  * Call sites inside one function, as the webview wants them: each site gets its branch
@@ -135,6 +142,7 @@ class CallMapPanel {
       name: item.name,
       detail: item.detail ?? '',
       file: path.basename(item.uri.fsPath),
+      path: filePath(item.uri),
       line: item.selectionRange.start.line + 1,
       // library / system headers outside the workspace are shown but not expanded
       external: vscode.workspace.workspaceFolders ? !vscode.workspace.getWorkspaceFolder(item.uri) : false,
@@ -267,7 +275,14 @@ const TOOLBAR = `
   <button id="btn-dir" title="Switch between top-down and left-right">↕ Top-down</button>
   <button id="btn-expand" title="Expand every collapsed function one level">Expand level</button>
   <button id="btn-reset" title="Collapse back to the starting function">Reset</button>
-  <button id="btn-group" title="Draw a box around the functions of each source file">Group by file</button>
+  <span id="group-wrap">
+    <button id="btn-group" title="Group by file, and choose which files are shown">Group by file ▾</button>
+    <div id="file-menu" hidden>
+      <label class="fm-row fm-group"><input type="checkbox" id="fm-group"> Group by file</label>
+      <div class="fm-head"><span>Show files</span><button id="file-all" type="button">Select all</button></div>
+      <div id="file-list"></div>
+    </div>
+  </span>
   <button id="btn-png" title="Save the map as a PNG image">Export PNG</button>
   <input id="search" type="search" placeholder="Find function…">
   <span id="status"></span>
