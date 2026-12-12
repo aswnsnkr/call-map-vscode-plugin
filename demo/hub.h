@@ -8,6 +8,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "storage/storage.h"
+
 typedef enum {
     MODE_IDLE = 0,
     MODE_A,
@@ -29,6 +31,7 @@ int Hub_ready(void);
 int Hub_filter(uint32_t v);
 uint32_t Hub_checksum(const uint32_t *buf, size_t n);
 void Hub_notify(int status);
+int Hub_persist(uint32_t addr);
 
 /* core/scheduler.c */
 void Sched_init(void);

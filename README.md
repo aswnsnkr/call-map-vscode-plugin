@@ -4,7 +4,7 @@
 
 <a href="https://buymeacoffee.com/aswnsnkr"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="40"></a>
 
-![Call Map](images/hero.png)
+![Call Map in action](images/demo.gif)
 
 ## Why Call Map
 
@@ -17,6 +17,8 @@
 ## Features
 
 **Interactive expansion.** Click a card to expand or collapse what that function calls. Click the **↑** badge on its top edge to show or hide who calls it. A function that is already on the map gets another arrow instead of a duplicate card, so shared callees, cycles and recursion stay visible.
+
+![A call map of a function, with callers and callees expanded](images/hero.png)
 
 **Branch-aware lines.** The line style shows how a call happens:
 
@@ -39,6 +41,8 @@ Hover a line to see its condition, such as `else [not (a)]` or `switch (s)  › 
 **Same names, separate files.** Files with the same name in different folders are told apart. Labels show the folder when needed, and each file keeps its own colour and group.
 
 **Group by file.** Draw a box around each file's functions. A file picker lets you show or hide individual files, with Select all and Unselect all.
+
+**Function pointers.** Calls made through a struct field that holds a function pointer, such as `cfg->fxns->readFxn(cfg, ...)`, are resolved to the functions that are stored in that field. Resolution is type-aware: `Storage_Fxns.readFxn` and `Nvm_Fxns.readFxn` are two different fields, so a storage read pointer only leads to storage implementations. The field appears as a **dispatch node** (for example `Storage_Fxns.readFxn`). Expand it to see the functions stored in it, with the file and line of each registration. Callers work too: Show Callers on a function that is stored in a field lists the dispatch node, and the callers of a dispatch node are the functions that call through that field. The search uses the language server, so the references must be indexed. Turn the feature off with the setting `callMap.functionPointers`.
 
 **Layout and navigation.** Auto, top-down or left-right layout, search by function name, Fit, Expand level, Reset, and PNG export of the whole graph.
 
@@ -91,6 +95,7 @@ Call Map works with any language whose VS Code extension provides Call Hierarchy
 ## Limitations
 
 - Ternary operators (`a ? f() : g()`) are not treated as branches.
+- Function pointers: only calls through struct fields are resolved. The possible targets are not filtered by the build configuration, so a target from an inactive `#if` arm can be listed. Positional tables are found by scanning the workspace source files.
 - Only the preprocessor arm that contains the call is used to read the structure, or the first arm when the call comes after the group. The other arms are ignored for that reading.
 - What appears on the map depends on the language server's index. If calls into headers are missing, check the include paths or `compile_commands.json`.
 

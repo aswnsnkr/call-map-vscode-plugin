@@ -121,3 +121,20 @@ int main(void)
     }
     return 0;
 }
+
+/* Storage and NVM access, appended for the function-pointer examples. */
+static Storage_Config g_nor_storage = { .fxns = &gNorFxns, .ctx = NULL, .block_size = 512u };
+static Nvm_Config g_nvm_config = { .fxns = &gNvmI2cFxns, .ctx = NULL, .page_size = 64u };
+
+int Hub_persist(uint32_t addr)
+{
+    uint8_t buf[8];
+    int rc = Storage_read(&g_nor_storage, addr, buf, sizeof buf);
+
+    rc += Nvm_read(&g_nvm_config, addr, buf, sizeof buf);
+    if (rc < 0) {
+        return rc;
+    }
+    Hub_notify(rc);
+    return rc;
+}

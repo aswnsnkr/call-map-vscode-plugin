@@ -44,13 +44,15 @@ Check this list before every change. Do not break any item.
 | [src/extension.ts](src/extension.ts) | Extension host: activation, commands, root resolution, `CallMapPanel`, `TOOLBAR`, HTML and CSP. |
 | [src/branchContext.ts](src/branchContext.ts) | Branch scanner. Pure TypeScript with no `vscode` import, so the tests and the mock generator can use it. |
 | [src/test/branchContext.test.ts](src/test/branchContext.test.ts) | Scanner regression tests. Plain `assert`, prints PASS/FAIL lines, exits with code 1 on failure. |
+| [src/fnPointers.ts](src/fnPointers.ts) | Pure text helpers for calls through function-pointer struct fields: member calls, registrations, positional tables, struct field order, owner names. No `vscode` import. |
+| [src/test/fnPointers.test.ts](src/test/fnPointers.test.ts) | Unit tests for `fnPointers.ts`. Same PASS/FAIL style as the scanner tests. |
 | [media/main.js](media/main.js) | The whole webview: model, layout (dagre), SVG rendering, interaction, legend, search, PNG export. |
 | [media/style.css](media/style.css) | Styles for the HTML chrome: aurora background, toolbar, legend, tooltip, help bar. |
 | [media/icon.png](media/icon.png) | Marketplace icon (`icon` in `package.json`). |
 | [LICENSE](LICENSE) | MIT licence. |
 | [README.md](README.md) | User documentation, developer notes and release notes. Also the Marketplace page. |
 | [CHANGELOG.md](CHANGELOG.md) | One section per released version, newest first. |
-| [test/genMock.js](test/genMock.js) | Browser-preview data generator. Regex-based, so its call detection is not the product's. Writes `test/mock-data.js`. |
+| [test/genMock.js](test/genMock.js) | Browser-preview data generator. Regex-based, so its call detection is not the product's. Resolves function-pointer fields with `out/fnPointers.js` and its own receiver-type tracing (parameters, locals, globals, struct members). Writes `test/mock-data.js`. |
 | [test/harness.html](test/harness.html) | Browser page that runs `media/main.js` with a fake `acquireVsCodeApi` over the mock data. |
 | `test/mock-data.js` | Generated and git-ignored. Never commit it. |
 | [.vscode/launch.json](.vscode/launch.json) | "Run Extension" (F5): starts an Extension Development Host after the `npm: compile` task. |
@@ -371,6 +373,34 @@ Colour tokens:
 
 `#ffd84d` is both a palette entry and the match colour. The SVG and the tooltip use `--vscode-font-family` and `--vscode-editor-font-family`, with fallbacks. The legend swatches use inline `style` attributes, which is why styles allow `'unsafe-inline'`.
 
+### 4.5 Function pointers (`src/fnPointers.ts`, `src/extension.ts`)
+
+**Goal.** Calls through a struct field that holds a function pointer, such as `cfg->fxns->readFxn(cfg, ...)`, are invisible to the language server's call hierarchy. The host adds them, type-aware.
+
+**Setting.** `callMap.functionPointers` (boolean, default `true`). When it is `false`, the host runs exactly the code it ran before 0.4.0. Every new step checks the setting first.
+
+**Identity rule.** A field is identified by its definition: the field name in its struct, found with the language server's document symbols. Name alone is never enough. `Flash_Fxns.readFxn`, `EEPROM_Fxns.readFxn` and `Ram_Fxns.readFxn` are three dispatch nodes. The node id is `ptr:<field uri>#<line0>:<char0>`. Dispatch nodes are kept in `dispatches`, not in `items`.
+
+**Text helpers (`fnPointers.ts`).** They only read text, with comments, strings and preprocessor lines blanked first (`maskCode`):
+
+- `findMemberCalls` finds `<expr>-><name>(` and `<expr>.<name>(`. Casts to a pointer type as receiver are skipped. `fieldOffset` is the name, and `callOffset` is the start of the receiver chain.
+- `parseAssignments` / `parseRegistration` read `.f = Func`, `.f = &Func`, `.f = (Cast)Func`, `x->f = Func;`. NULL, 0, comparisons and calls on the right are rejected.
+- `tableDeclBefore` / `tableNameBefore` give the table variable (and its type) that encloses an offset.
+- `positionalInitializers(text, owner)` reads `Owner name[] = { a, &b, (Cast)c, NULL }` at file scope, one result per inner group of an array of tables. Designated tables are skipped.
+- `structFieldOrder(text, owner)` gives the field names in declaration order, including function-pointer fields.
+- `enclosingTypeName` gives the owner of a field declaration: the typedef name after `}`, or the `struct` tag.
+
+**Host algorithm (`extension.ts`).**
+
+- **Callees (`expand`, normal function).** After the outgoing calls, `findMemberCalls` runs over the function's range. A call that the server already lists (its `fromRanges` cover the name) is skipped. For each other call, `executeDefinitionProvider` at the name gives the field definition, and `fieldAt` checks that it is a struct field. Calls are grouped per field into dispatch children with normal `sites`.
+- **Targets (`expand`, dispatch node).** (a) The references of the field that are assignments give the function (`parseAssignments` at the field's reference, then the definition of the function, then `prepareCallHierarchy`). (b) Positional tables: the index of the field in `structFieldOrder` picks the entry in every table of type owner. The workspace files are scanned once per owner (`findFiles`, then only files that contain the owner name). Targets are deduplicated by item id, with their registrations merged.
+- **Callers of a dispatch node.** The references of the field that are followed by `(` and preceded by `->` or `.`. They are grouped by the enclosing function (document symbols). Sites carry branch paths.
+- **Callers of a normal function.** The references of the function. An assignment on the same line gives the field (through the definition of the field token). A reference inside a positional table gives the table's type, the entry index, and the field through the struct's own symbols (`fieldPosition`). Each field becomes a dispatch child with `via: 'ptr'`.
+- **Language-server calls** go through `ls()`, which has a 15 s timeout. On a timeout or error it gives a fallback value and posts a `status` line, so the panel never hangs.
+- **Caches (per panel).** Documents (`docs`), document symbols per uri, field identity per position (`fieldCache`), references per position, struct field order per owner (`structCache`), and positional tables per owner (`positionalCache`). The caches are not invalidated: reopen the map after editing.
+
+**Protocol.** See section 5. Dispatch nodes carry `dispatch: {field, owner}`. Children and callers may carry `via: 'ptr'` and `registrations`. The host sends `status` messages before slow steps.
+
 ## 5. Message protocol
 
 Messages are plain objects. The webview sends them with `vscode.postMessage`, and the host sends them with `panel.webview.postMessage`. Each side ignores message types it does not know.
@@ -394,6 +424,9 @@ Messages are plain objects. The webview sends them with `vscode.postMessage`, an
 | `expanded` | `id: string`, `children: { node: NodeData, sites: SiteData[], label: string }[]` | `onExpanded`: adds the callees and their edges, marks the parent `expanded` (or `leaf` if there are none). |
 | `callersExpanded` | `id: string`, `callers: { node: NodeData, sites: SiteData[], label: string }[]` | `onCallersExpanded`: adds the callers, marks the target `expanded` (or `none`). |
 | `expandError` | `id: string`, `message: string`, `dir: 'out' \| 'in'` | The card becomes `error` (`inState` when `dir` is `in`), and the status line shows the message. |
+| `status` | `text: string` | Shows progress text in the status line (for example `Resolving Flash_Fxns.readFxn…`). The next status replaces it. Sent by the host only, never by the webview. |
+
+`NodeData.dispatch?: { field, owner }` marks a function-pointer dispatch node (its id is `ptr:<uri>#<line0>:<char0>`). A child or caller with `via: 'ptr'` is a possible target (dispatch to function) or a dispatch node that calls a function (function to dispatch). `registrations?: { file, path, line, table?, text }[]` says where the target was stored into the field. `expanded` and `callersExpanded` carry these fields in the same way as normal entries.
 
 `label` is sent with each child and caller, but main.js never reads it (section 8).
 
@@ -411,7 +444,7 @@ Messages are plain objects. The webview sends them with `vscode.postMessage`, an
 npm install          # once, after cloning
 npm run compile      # tsc -p ./ → out/
 npm run watch        # compile on change
-npm test             # compile, then node ./out/test/branchContext.test.js
+npm test             # compile, then the scanner and function-pointer tests
 npm run package      # vsce package → branch-call-map-<version>.vsix (git-ignored)
 ```
 
@@ -428,11 +461,11 @@ python -m http.server 8765
 Then open `http://localhost:8765/test/harness.html?root=<relative/path/file.c>%23<Function>&mode=callers` (or `mode=callees`).
 
 - `genMock.js` requires `out/branchContext.js`, so compile first.
-- `--dir` can be repeated. Every `.c` file under each folder is indexed, so calls can resolve across files. `--out` defaults to `test/mock-data.js`, which is git-ignored. Keep any output inside an ignored location.
+- `--dir` can be repeated. Every `.c` and `.h` file under each folder is indexed, so calls can resolve across files. `--out` defaults to `test/mock-data.js`, which is git-ignored. Keep any output inside an ignored location.
 - `root` must match a root id exactly. The id is `<path relative to the common folder of the indexed files>#<FunctionName>`, for example `src/foo.c#main`. If it matches no root, `init` is sent with an undefined root and the page's script throws.
 - The harness has no CSP. Its fake `acquireVsCodeApi` answers `ready`, `expand` and `expandCallers` from the generated `MOCK` object.
 
-**Mock versus product.** Only `branchContext` is shared between them.
+**Mock versus product.** Only `branchContext` and the `fnPointers` text helpers are shared between them. The mock finds the type of a pointer field by tracing the receiver through declarations; the product asks the language server.
 
 | Aspect | Product (`src/extension.ts`) | Mock (`test/genMock.js`, `test/harness.html`) |
 |---|---|---|
@@ -525,6 +558,9 @@ git push origin vX.Y.Z
 - **Snapshot semantics.** Items are captured when the panel is created. Branch labels are computed from the document text at expansion time. If the file changes while a map is open, the positions can be stale. Reopen the map after editing.
 - **No stale-reply guard.** Messages carry no sequence number. `onExpanded` only checks that the card still exists, so a late `expanded` that arrives after Reset can still attach callees to the root.
 - **`label` is not drawn.** `edgeLabel` results are sent in `label`, but main.js never reads them. The line label on screen is the webview's own `innermost()` pill, and the tooltip uses `fullLabel`. For a switch, `shortLabel` gives `(s): case 2` while the pill shows `switch (s): case 2`.
+- **Function pointers are struct fields only.** A pointer in a plain variable or a parameter is not followed. Possible targets come from the registrations the server finds and from the positional tables in the workspace. They are not filtered by the build configuration, so a target from an inactive `#if` arm can appear.
+- **Positional tables are scanned textually.** Entries are matched by their index in the struct. A `#if` inside a table, or a table with a macro, can shift the index. The scan reads each workspace source file that contains the owner name, once per owner.
+- **Function-pointer lookups cost language-server requests.** Each field, reference and symbol lookup is cached per panel, but a large project still needs many requests. Each request is bounded by the 15 s timeout, and a timed-out answer is cached for the panel.
 - **External cards are leaves.** Clicking one opens its definition. It cannot be expanded, but its ↑ badge still shows callers.
 - **Each command opens a new panel.** Panels are not reused, and the `items` map belongs to one panel. `retainContextWhenHidden` keeps each webview alive, which costs memory.
 - **Layout cost.** The maintainer measured dagre at about 30 ms for 50 nodes, 80 ms for 200, 240 ms for 500 and 840 ms for 1000. These numbers were not re-measured for this guide. Auto runs three layouts per update (section 4.3).

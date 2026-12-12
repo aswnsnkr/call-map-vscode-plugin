@@ -42,13 +42,23 @@
   for (const r of MOCK.roots) pick.add(new Option('mock root: ' + r.name, r.id, false, r.id === root));
   pick.onchange = () => (location.search = '?root=' + pick.value + '&mode=' + mode);
   window.sentMessages = [];
+  // A function-pointer dispatch node (id ptr:...) is resolved with a status line first, as the host does.
+  const nameOf = (id) => {
+    const all = [...Object.values(MOCK.graph).flat(), ...Object.values(MOCK.callers || {}).flat()];
+    return (all.map((c) => c.node).find((n) => n.id === id) || { name: id }).name;
+  };
+  const busy = (id, msg) => {
+    window.postMessage({ type: 'status', text: 'Resolving ' + nameOf(id) + '…' }, '*');
+    setTimeout(() => window.postMessage(msg, '*'), 600);
+  };
   window.acquireVsCodeApi = () => ({
     postMessage(m) {
       window.sentMessages.push(m);
       const reply = (r) => setTimeout(() => window.postMessage(r, '*'), 120);
+      const answer = (r) => (m.id?.startsWith('ptr:') ? busy(m.id, r) : reply(r));
       if (m.type === 'ready') reply({ type: 'init', root: MOCK.roots.find((r) => r.id === root), mode });
-      if (m.type === 'expand') reply({ type: 'expanded', id: m.id, children: MOCK.graph[m.id] || [] });
-      if (m.type === 'expandCallers') reply({ type: 'callersExpanded', id: m.id, callers: MOCK.callers?.[m.id] || [] });
+      if (m.type === 'expand') answer({ type: 'expanded', id: m.id, children: MOCK.graph[m.id] || [] });
+      if (m.type === 'expandCallers') answer({ type: 'callersExpanded', id: m.id, callers: MOCK.callers?.[m.id] || [] });
     },
   });
 </script>

@@ -22,9 +22,14 @@
   const EDGE = 'rgba(255,255,255,0.30)';
   const HL = '#ffb547';
   const ACCENT = '#2ee6c5';
+  const VIOLET = '#a98bff'; // function pointer (dispatch) nodes and their edges
+  /** A dispatch node (a function pointer field) belongs to no source file. */
+  const isDispatch = (d) => !!d.dispatch;
+  /** Prefix of the dagre ids of file boxes. Function ids start with "file:" (a URI), so not that. */
+  const GROUP = 'grp:';
 
-  /** Identity of a source file on the map: its path (older data without `path` falls back to the basename). */
-  const fileKey = (d) => d.path || d.file;
+  /** Identity of a source file on the map: its path (older data without `path` falls back to the basename). Null for dispatch nodes. */
+  const fileKey = (d) => (isDispatch(d) ? null : d.path || d.file);
   /** Stable colour per file key, used for the stripe on each card and the file groups. */
   const fileColors = new Map();
   const PALETTE = ['#2ee6c5', '#8b7bff', '#4fb3ff', '#ff7a8a', '#b6f05a', '#ff9f43', '#f06bd8', '#5ce1e6', '#ffd84d', '#7cf0a0'];
@@ -52,6 +57,8 @@
   grad('g-rim', [[0, '#ffffff', 0.65], [55, '#ffffff', 0.10], [100, '#ffffff', 0.30]], true);
   grad('g-rim-teal', [[0, '#2ee6c5', 0.95], [60, '#2ee6c5', 0.25], [100, '#2ee6c5', 0.6]], true);
   grad('g-rim-amber', [[0, '#ffb547', 0.95], [60, '#ffb547', 0.3], [100, '#ffb547', 0.7]], true);
+  grad('g-dispatch', [[0, VIOLET, 0.24], [100, VIOLET, 0.05]]);
+  grad('g-rim-violet', [[0, VIOLET, 0.95], [60, VIOLET, 0.3], [100, VIOLET, 0.7]], true);
 
   const marker = (id, color) => {
     const m = el('marker', { id, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, defs);
@@ -60,6 +67,7 @@
   marker('arrow', 'rgba(255,255,255,0.55)');
   marker('arrow-hl', HL);
   marker('arrow-acc', ACCENT);
+  marker('arrow-ptr', VIOLET);
 
   /** Soft coloured halo behind a shape: the blurred alpha, flooded with the colour, under the source. */
   const glow = (id, color) => {
@@ -133,19 +141,47 @@
   }
   /** A file seen for the first time starts hidden only after "Unselect all". */
   function noteFile(key) {
-    if (knownFiles.has(key)) return;
+    if (key === null || knownFiles.has(key)) return;
     knownFiles.add(key);
     if (hideNewFiles && key !== rootFileKey) hiddenFiles.add(key);
   }
-  const isVisible = (n) => n.d.id === rootId || !hiddenFiles.has(fileKey(n.d));
+  // dispatch nodes have no file, so the file filter never hides them
+  const isVisible = (n) => n.d.id === rootId || isDispatch(n.d) || !hiddenFiles.has(fileKey(n.d));
   const visibleNodes = () => [...nodes.values()].filter(isVisible);
   const edgeVisible = (e) => isVisible(nodes.get(e.s)) && isVisible(nodes.get(e.t));
   const visibleCount = () => visibleNodes().length;
-  /** owner: 'out:'+parent when the parent's callees were expanded, 'in:'+child when the child's callers were. */
+  /** Where a function pointer was stored into its field. Keeps one copy of each. */
+  const regKey = (r) => [r.file, r.path, r.line, r.table || '', r.text].join('\u0001');
+  function mergeRegistrations(e, regs) {
+    if (!regs || !regs.length) return;
+    const seen = new Set(e.registrations.map(regKey));
+    for (const r of regs) {
+      if (seen.has(regKey(r))) continue;
+      seen.add(regKey(r));
+      e.registrations.push(r);
+    }
+  }
+  /** An edge that joins two different files. A dispatch node has no file, so its edges never count. */
+  const isCross = (e) => {
+    const a = nodes.get(e.s).d, b = nodes.get(e.t).d;
+    return !isDispatch(a) && !isDispatch(b) && fileKey(a) !== fileKey(b);
+  };
+  /** owner: 'out:'+parent when the parent's callees were expanded, 'in:'+child when the child's callers were.
+   *  c.via === 'ptr' marks a possible target through a function pointer (kind 'ptr'); older data has no `via`. */
   function addEdge(s, t, c, owner) {
     const id = `${s}->${t}`;
-    if (edges.has(id)) { edges.get(id).owners.add(owner); return; }
-    edges.set(id, { id, s, t, sites: c.sites || [], kind: edgeKind(c.sites || []), owners: new Set([owner]) });
+    const ptr = c.via === 'ptr';
+    if (edges.has(id)) {
+      const e = edges.get(id);
+      e.owners.add(owner);
+      if (ptr) { e.via = 'ptr'; e.kind = 'ptr'; }
+      mergeRegistrations(e, c.registrations);
+      return;
+    }
+    edges.set(id, {
+      id, s, t, sites: c.sites || [], kind: ptr ? 'ptr' : edgeKind(c.sites || []),
+      via: ptr ? 'ptr' : null, registrations: [...(c.registrations || [])], owners: new Set([owner]),
+    });
     nodes.get(s).out.add(id);
     nodes.get(t).in.add(id);
   }
@@ -198,7 +234,10 @@
   const ctx = document.createElement('canvas').getContext('2d');
   const textW = (t, font) => ((ctx.font = font), ctx.measureText(t).width);
   const where = (d) => (d.line ? `${fileLabel(d)}:${d.line}` : fileLabel(d));
-  const nameOf = (d) => `${d.name}()`;
+  /** Dispatch nodes show the field name as it is; functions get "()". */
+  const nameOf = (d) => (isDispatch(d) ? d.name : `${d.name}()`);
+  /** The small top line: file and line, or "function pointer" for a dispatch node. */
+  const topText = (d) => (isDispatch(d) ? 'function pointer' : where(d));
   /**
    * Short name per file on the map: the basename, or where several files share it, the shortest
    * trailing path that tells them apart (edma/driver.c and udma/driver.c). Recomputed at each layout.
@@ -206,6 +245,7 @@
   function refreshFileLabels() {
     const byBase = new Map(); // basename -> Set of file keys
     for (const n of nodes.values()) {
+      if (isDispatch(n.d)) continue; // no file
       if (!byBase.has(n.d.file)) byBase.set(n.d.file, new Set());
       byBase.get(n.d.file).add(fileKey(n.d));
     }
@@ -227,14 +267,18 @@
 
   /** Bigger cards for the start function and for functions that call many others. */
   function scaleOf(n) {
+    if (isDispatch(n.d)) return 0.9; // a smaller pill, never grows
     if (n.d.id === rootId) return 1.5;
     if (n.state === 'expanded') return 1 + 0.4 * Math.min(1, n.out.size / 8);
     return 1;
   }
   function measure(n) {
+    const disp = isDispatch(n.d);
     const fs = Math.round(12.5 * scaleOf(n));
-    const w = Math.max(textW(nameOf(n.d), `600 ${fs}px ${UI_FONT}`), textW(where(n.d), `10.5px ${UI_FONT}`)) + 34;
-    Object.assign(n, { w: Math.ceil(w), h: Math.ceil(14 + 12 + fs * 1.25 + 8), fs });
+    const nameW = textW(nameOf(n.d), `600 ${fs}px ${disp ? CODE_FONT : UI_FONT}`);
+    const w = Math.max(nameW, textW(topText(n.d), `10.5px ${UI_FONT}`)) + (disp ? 44 : 34); // pill: room for the glyph
+    const h = disp ? Math.ceil(fs * 1.25 + 26) : Math.ceil(14 + 12 + fs * 1.25 + 8);
+    Object.assign(n, { w: Math.ceil(w), h, fs });
   }
   /** Full box height of a node: the card plus 8px above and below it for the two badges. */
   const boxH = (n) => n.h + 16;
@@ -244,10 +288,11 @@
     const cat = n.d.id === rootId ? 'root' : n.state === 'expanded' ? 'expanded' : n.state === 'leaf' ? 'leaf' : 'collapsed';
     return ['node', `cat-${cat}`, (n.state === 'loading' || n.inState === 'loading') && 'loading',
       (n.state === 'error' || n.inState === 'error') && 'error',
-      n.d.id === focusId && 'focus', n.match && 'match'].filter(Boolean).join(' ');
+      isDispatch(n.d) && 'dispatch', n.d.id === focusId && 'focus', n.match && 'match'].filter(Boolean).join(' ');
   }
 
   function drawNode(n) {
+    const disp = isDispatch(n.d);
     if (!n.el) {
       const g = el('g', {}, layerNodes);
       g.dataset.id = n.d.id;
@@ -256,6 +301,8 @@
       n.rect = el('rect', { rx: 14, ry: 14, class: 'card' }, n.inner);
       n.shine = el('rect', { x: 10, y: 1.5, height: 1, rx: 0.5, class: 'shine' }, n.inner);
       n.stripe = el('rect', { x: 6, y: 8, width: 3, rx: 1.5, class: 'stripe' }, n.inner);
+      n.glyph = el('text', { class: 'glyph' }, n.inner); // the ƒ of a dispatch node
+      n.glyph.textContent = 'ƒ';
       n.t1 = el('text', { class: 'top' }, n.inner);
       n.t2 = el('text', { class: 'name' }, n.inner);
       n.badge = el('g', { class: 'badge' }, n.inner);
@@ -269,16 +316,31 @@
     n.el.setAttribute('class', nodeClass(n));
     n.rect.setAttribute('width', n.w);
     n.rect.setAttribute('height', n.h);
-    n.shine.setAttribute('width', n.w - 20);
-    const stripeColor = n.d.external ? EXTERNAL : fileColor(fileKey(n.d));
-    n.stripe.setAttribute('height', n.h - 16);
-    n.stripe.setAttribute('fill', stripeColor);
-    n.stripe.style.filter = `drop-shadow(0 0 4px ${stripeColor})`;
-    n.t1.setAttribute('x', n.w / 2 + 2);
-    n.t1.setAttribute('y', 15);
-    n.t1.textContent = where(n.d);
-    n.t2.setAttribute('x', n.w / 2 + 2);
-    n.t2.setAttribute('y', 15 + 8 + n.fs * 0.75);
+    // a dispatch node is a pill: fully rounded ends
+    n.rect.setAttribute('rx', disp ? n.h / 2 : 14);
+    n.rect.setAttribute('ry', disp ? n.h / 2 : 14);
+    const shineX = disp ? n.h * 0.4 : 10;
+    n.shine.setAttribute('x', shineX);
+    n.shine.setAttribute('width', n.w - 2 * shineX);
+    // no file stripe for a dispatch node: it belongs to no file
+    n.stripe.style.display = disp ? 'none' : '';
+    if (!disp) {
+      const stripeColor = n.d.external ? EXTERNAL : fileColor(fileKey(n.d));
+      n.stripe.setAttribute('height', n.h - 16);
+      n.stripe.setAttribute('fill', stripeColor);
+      n.stripe.style.filter = `drop-shadow(0 0 4px ${stripeColor})`;
+    }
+    n.glyph.style.display = disp ? '' : 'none';
+    n.glyph.setAttribute('x', 14);
+    n.glyph.setAttribute('y', n.h / 2);
+    // text is centred in the card; on a pill, in the space to the right of the glyph
+    const tx = disp ? (n.w + 12) / 2 : n.w / 2 + 2;
+    const y1 = disp ? 12 : 15;
+    n.t1.setAttribute('x', tx);
+    n.t1.setAttribute('y', y1);
+    n.t1.textContent = topText(n.d);
+    n.t2.setAttribute('x', tx);
+    n.t2.setAttribute('y', y1 + (disp ? 6 : 8) + n.fs * 0.75);
     n.t2.setAttribute('font-size', n.fs);
     n.t2.textContent = nameOf(n.d);
 
@@ -316,7 +378,7 @@
       e.path = el('path', { class: 'line' }, e.el);
       e.hit = el('path', { class: 'hit' }, e.el);
     }
-    const cross = fileKey(nodes.get(e.s).d) !== fileKey(nodes.get(e.t).d);
+    const cross = isCross(e);
     e.el.setAttribute('class', ['edge', e.kind, e.s === focusId && 'focus-out', cross && 'cross'].filter(Boolean).join(' '));
     const d = curve(points);
     e.path.setAttribute('d', d);
@@ -344,9 +406,9 @@
     for (const n of visibleNodes()) {
       measure(n);
       g.setNode(n.d.id, { width: n.w, height: boxH(n) }); // +8 above and below for the expand badges
-      if (groupByFile) {
+      if (groupByFile && !isDispatch(n.d)) { // dispatch nodes sit outside every file box
         const key = fileKey(n.d);
-        const gid = 'file:' + key;
+        const gid = GROUP + key;
         if (!g.hasNode(gid)) g.setNode(gid, { label: key });
         g.setParent(n.d.id, gid);
       }
@@ -367,10 +429,10 @@
     // file groups (only when grouping)
     layerGroups.textContent = '';
     if (groupByFile) {
-      for (const gid of g.nodes().filter((id) => id.startsWith('file:'))) {
+      for (const gid of g.nodes().filter((id) => id.startsWith(GROUP))) {
         const c = g.node(gid);
         if (!c || c.width === undefined) continue;
-        const key = gid.slice(5);
+        const key = gid.slice(GROUP.length);
         const col = key === '(external)' ? EXTERNAL : fileColor(key);
         const x = c.x - c.width / 2 - 8, y = c.y - c.height / 2 - 22;
         el('rect', { x, y, width: c.width + 16, height: c.height + 30, rx: 16, class: 'group', stroke: col }, layerGroups);
@@ -507,6 +569,12 @@
         return;
       }
       if (e.ctrlKey || e.metaKey) return vscode.postMessage({ type: 'open', id: n.d.id });
+      // a dispatch node: the body lists its possible targets (no file to open)
+      if (isDispatch(n.d)) {
+        if (n.state === 'expanded') collapseCallees(n);
+        else expandCallees(n);
+        return;
+      }
       if (n.state === 'collapsed' || n.state === 'error') expandCallees(n);
       else if (n.state === 'expanded') collapseCallees(n);
       else if (n.state === 'leaf') vscode.postMessage({ type: 'open', id: n.d.id });
@@ -521,24 +589,33 @@
   }
 
   function expandCallees(n) {
-    if (n.state !== 'collapsed' && n.state !== 'error') return;
+    // a dispatch node with no targets is a leaf, but clicking it asks again
+    const can = n.state === 'collapsed' || n.state === 'error' || (isDispatch(n.d) && n.state === 'leaf');
+    if (!can) return;
     n.state = 'loading';
     drawNode(n);
-    setStatus(`Finding calls in ${n.d.name}…`);
+    setStatus(isDispatch(n.d) ? `Finding targets of ${n.d.name}…` : `Finding calls in ${n.d.name}…`);
     vscode.postMessage({ type: 'expand', id: n.d.id });
   }
+
+  const plural = (k) => (k === 1 ? '' : 's');
+  /** Number of distinct files among the visible cards (dispatch nodes have none). */
+  const fileCount = () => new Set(visibleNodes().map((n) => fileKey(n.d)).filter((k) => k !== null)).size;
 
   function onExpanded(msg) {
     const parent = nodes.get(msg.id);
     if (!parent) return;
+    statusEl.classList.remove('busy');
     for (const c of msg.children) {
       addNode(c.node);
       addEdge(msg.id, c.node.id, c, 'out:' + msg.id);
     }
     parent.state = msg.children.length ? 'expanded' : 'leaf';
     focusId = parent.d.id;
-    const files = new Set(visibleNodes().map((n) => fileKey(n.d)));
-    setStatus(`${parent.d.name}: ${msg.children.length} callee${msg.children.length === 1 ? '' : 's'} · ${visibleCount()} functions in ${files.size} file${files.size === 1 ? '' : 's'}`);
+    const k = msg.children.length;
+    const what = isDispatch(parent.d) ? `possible target${plural(k)}` : `callee${plural(k)}`;
+    const fc = fileCount();
+    setStatus(`${parent.d.name}: ${k} ${what} · ${visibleCount()} functions in ${fc} file${plural(fc)}`);
     layout(parent, parent.d.id);
   }
 
@@ -562,6 +639,7 @@
   function onCallersExpanded(msg) {
     const target = nodes.get(msg.id);
     if (!target) return;
+    statusEl.classList.remove('busy');
     const callers = msg.callers || [];
     for (const c of callers) {
       addNode(c.node);
@@ -569,8 +647,14 @@
     }
     target.inState = callers.length ? 'expanded' : 'none';
     focusId = target.d.id;
-    const k = callers.length;
-    setStatus(`${target.d.name}: called by ${k} function${k === 1 ? '' : 's'} · ${visibleCount()} functions shown`);
+    // entries via a function pointer are the fields this function is stored into, not callers
+    const viaPtr = callers.filter((c) => c.via === 'ptr').length;
+    const direct = callers.length - viaPtr;
+    const who = isDispatch(target.d)
+      ? `called through by ${direct} function${plural(direct)}`
+      : `called by ${direct} function${plural(direct)}`;
+    const ptr = viaPtr ? ` · stored in ${viaPtr} pointer field${plural(viaPtr)}` : '';
+    setStatus(`${target.d.name}: ${who}${ptr} · ${visibleCount()} functions shown`);
     layout(target, target.d.id);
   }
 
@@ -634,25 +718,45 @@
     for (const eid of n.out) { eids.add(eid); ids.add(edges.get(eid).t); }
     mark(ids, eids);
     const d = n.d;
+    if (isDispatch(d)) {
+      const counts = `\n<span class="muted">possible targets ${n.out.size} · called through by ${n.in.size} on this map</span>`;
+      const none = n.state === 'leaf' ? `\n<span class="muted">no targets found in the workspace</span>` : '';
+      showTip(e, `<b>${esc(d.name)}</b>\n<span class="muted">function pointer field\n${esc(where(d))}\n${esc(d.path || d.file)}</span>${counts}${none}`);
+      return;
+    }
     const calls = `\n<span class="muted">calls ${n.out.size} · called by ${n.in.size} on this map</span>`;
     showTip(e, `<b>${esc(d.name)}</b>\n<span class="muted">${esc(d.detail || '')}\n${esc(where(d))}\n${esc(d.path || d.file)}</span>${calls}`);
   }
 
   /** Hovering a line: show its condition on the line, and every call site in the tooltip. */
-  function hoverEdge(ed, e) {
-    if (!ed) return;
-    mark([ed.s, ed.t], [ed.id]);
-    const conds = [...new Set(ed.sites.map((s) => innermost(s.path)))];
-    const text = conds.length === 1 ? conds[0] : `${ed.sites.length} calls · ${conds.length} branches`;
+  const baseName = (p) => String(p).split(/[\\/]/).pop();
+  /** Show the condition pill on the hovered line. */
+  function setPill(text, e, kind) {
     pillText.textContent = text;
     const w = Math.ceil(textW(text, `11px ${CODE_FONT}`)) + 18;
     pillRect.setAttribute('width', w);
     pillRect.setAttribute('x', -w / 2);
-    pill.setAttribute('class', ed.kind);
+    pill.setAttribute('class', kind);
     pill.setAttribute('display', '');
     placePill(e);
+  }
+  function hoverEdge(ed, e) {
+    if (!ed) return;
+    mark([ed.s, ed.t], [ed.id]);
     const s = nodes.get(ed.s).d, t = nodes.get(ed.t).d;
-    const fileNote = fileKey(s) !== fileKey(t) ? `\n<span class="muted">${esc(fileLabel(s))} → ${esc(fileLabel(t))}</span>` : '';
+    if (ed.kind === 'ptr') {
+      // a possible target through a function pointer: where it was stored, not a call site
+      const r = ed.registrations && ed.registrations[0];
+      setPill('possible target' + (r ? ` · set in ${baseName(r.file || r.path)}:${r.line}` : ''), e, 'ptr');
+      const regs = (ed.registrations || [])
+        .map((x) => `<span class="muted">${esc(x.path)}:${x.line}</span>  ${x.table ? esc(x.table) + ': ' : ''}${esc(x.text)}`)
+        .join('\n');
+      showTip(e, `<b>${esc(s.name)} → ${esc(t.name)}</b>${regs ? '\n' + regs : ''}`);
+      return;
+    }
+    const conds = [...new Set(ed.sites.map((x) => innermost(x.path)))];
+    setPill(conds.length === 1 ? conds[0] : `${ed.sites.length} calls · ${conds.length} branches`, e, ed.kind);
+    const fileNote = isCross(ed) ? `\n<span class="muted">${esc(fileLabel(s))} → ${esc(fileLabel(t))}</span>` : '';
     const lines = ed.sites.map((x) => `<span class="muted">line ${x.line + 1}</span>  ${esc(x.full)}`).join('\n');
     showTip(e, `<b>${esc(s.name)} → ${esc(t.name)}</b>${fileNote}\n${lines}`);
   }
@@ -699,6 +803,8 @@
     const sw = (bg, border) => `<i style="background:${bg};border-color:${border}"></i>`;
     const upSw = `<i style="background:#2ee6c5;border-color:#2ee6c5;color:#04201b;border-radius:50%;font:700 8px/1 ${UI_FONT};display:inline-flex;align-items:center;justify-content:center">↑</i>`;
     const line = (dash) => `<svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="rgba(255,255,255,0.6)" stroke-width="1.6" ${dash} stroke-linecap="round"/></svg>`;
+    const ptrLine = `<svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="${VIOLET}" stroke-width="1.5" stroke-dasharray="2 4 8 4" stroke-linecap="round"/></svg>`;
+    const pillSw = `<i style="background:linear-gradient(rgba(169,139,255,.32),rgba(169,139,255,.08));border-color:${VIOLET};border-radius:999px"></i>`;
     const files = fileList((n) => isVisible(n) && !n.d.external);
     legend.classList.toggle('closed', !legendOpen);
     legend.innerHTML = `
@@ -709,9 +815,11 @@
       <div>${upSw}↑ show callers</div>
       <div>${sw('linear-gradient(rgba(255,255,255,.08),rgba(255,255,255,.02))', 'rgba(255,255,255,.2)')}No further calls</div>
       <div>${sw('linear-gradient(rgba(255,181,71,.32),rgba(255,181,71,.08))', '#ffb547')}Selected</div>
+      <div>${pillSw}Function pointer</div>
       <div class="sep">${line('')}always</div>
       <div>${line('stroke-dasharray="6 4"')}conditional</div>
       <div>${line('stroke-dasharray="1.5 3.5"')}in a loop</div>
+      <div>${ptrLine}possible target (via pointer)</div>
       ${files.length ? '<div class="sep head">Files</div>' : ''}
       ${files.map((f) => `<div title="${esc(f.path)}"><b style="background:${f.color}"></b>${esc(f.label)}</div>`).join('')}`;
   }
@@ -745,7 +853,7 @@
   function fileList(filter) {
     const m = new Map();
     for (const n of nodes.values()) {
-      if (!filter(n)) continue;
+      if (!filter(n) || isDispatch(n.d)) continue; // dispatch nodes are not files
       const key = fileKey(n.d);
       if (!m.has(key)) {
         m.set(key, { key, label: fileLabel(n.d), path: n.d.path || n.d.file, color: n.d.external ? EXTERNAL : fileColor(key), count: 0 });
@@ -900,6 +1008,7 @@
         hideNewFiles = false;
         rootFileKey = fileKey(msg.root);
         closeFileMenu();
+        statusEl.classList.remove('busy');
         mode = msg.mode === 'callers' ? 'callers' : 'callees';
         rootId = msg.root.id;
         focusId = rootId;
@@ -911,6 +1020,11 @@
         else expandCallees(root);
         break;
       }
+      case 'status':
+        // progress text from the host; the next expanded / callersExpanded / expandError clears the busy dot
+        setStatus(msg.text);
+        statusEl.classList.add('busy');
+        break;
       case 'expanded':
         onExpanded(msg);
         break;
@@ -925,6 +1039,7 @@
           else n.state = 'error';
           drawNode(n);
         }
+        statusEl.classList.remove('busy');
         setStatus(`Could not ${inDir ? 'find callers' : 'expand'}: ${msg.message}`);
         break;
       }
@@ -946,6 +1061,11 @@
       .cat-collapsed .card { fill: url(#g-glass); stroke: url(#g-rim); }
       .cat-leaf .card { fill: url(#g-glass-dim); stroke: rgba(255,255,255,0.18); }
       .cat-leaf .name { fill: rgba(255,255,255,0.62); font-weight: 500; }
+      /* function pointer (dispatch) pill: violet, code font, no file stripe. Placed before .focus so focus still wins. */
+      .node.dispatch .card { fill: url(#g-dispatch); stroke: url(#g-rim-violet); stroke-width: 1.2; }
+      .node.dispatch .top { fill: rgba(214,202,255,.7); }
+      .node.dispatch .name { font-family: ${CODE_FONT}; font-weight: 600; }
+      .node .glyph { font: italic 700 13px ${CODE_FONT}; fill: ${VIOLET}; }
       .node.focus .card { fill: url(#g-focus);stroke: url(#g-rim-amber); stroke-width: 1.6; filter: url(#glow-amber); }
       .cat-root.focus .card { fill: url(#g-root); stroke: url(#g-rim-amber); filter: url(#glow-amber); }
       .node.match .card { stroke: #ffd84d; stroke-width: 2.5; }
@@ -961,6 +1081,10 @@
       .badge-up.can text { fill: #04201b; }
       .node .badge-up.can circle { fill: #2ee6c5; stroke: none; }
       .node .badge-up.can text { fill: #04201b; }
+      /* dispatch badges: violet, placed last so they beat the teal rules above */
+      .node.dispatch .badge circle { stroke: rgba(169,139,255,.6); }
+      .node.dispatch .badge:not(.badge-up) circle, .node.dispatch .badge-up.can circle { fill: ${VIOLET}; stroke: none; }
+      .node.dispatch .badge:not(.badge-up) text, .node.dispatch .badge-up.can text { fill: #1a0d3d; }
       .node:hover .card { stroke-width: 1.6; }
       #edges, #groups { transition: opacity .25s ease; }
       #edges.moving, #groups.moving { opacity: 0; transition: none; }
@@ -970,6 +1094,7 @@
       .edge .line { fill: none; stroke: ${EDGE}; stroke-width: 1.3; marker-end: url(#arrow); }
       .edge.cond .line { stroke-dasharray: 6 4; }
       .edge.loop .line { stroke-dasharray: 1.5 3.5; stroke-linecap: round; }
+      .edge.ptr .line { stroke: ${VIOLET}; stroke-width: 1.5; stroke-dasharray: 2 4 8 4; stroke-linecap: round; marker-end: url(#arrow-ptr); }
       .edge .hit { fill: none; stroke: transparent; stroke-width: 14; }
       .edge.focus-out .line { stroke: ${ACCENT}; stroke-width: 1.7; marker-end: url(#arrow-acc); filter: drop-shadow(0 0 3px rgba(46,230,197,.6)); }
       .edge.hl .line { stroke: ${HL}; stroke-width: 2.4; marker-end: url(#arrow-hl); filter: drop-shadow(0 0 4px rgba(255,181,71,.7)); }
@@ -978,6 +1103,7 @@
       #pill rect { fill: rgba(16,20,30,0.78); stroke: rgba(255,255,255,0.45); stroke-width: 1; filter: drop-shadow(0 1px 3px rgba(0,0,0,.4)); }
       #pill.cond rect { stroke: ${HL}; }
       #pill.loop rect { stroke: ${ACCENT}; }
+      #pill.ptr rect { stroke: ${VIOLET}; }
       #pill text { font: 11px ${CODE_FONT}; fill: #ffffff; text-anchor: middle; dominant-baseline: central; }
       .panning, .panning * { cursor: grabbing !important; }
     `;

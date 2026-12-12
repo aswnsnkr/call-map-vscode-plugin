@@ -130,6 +130,24 @@ body { display: flex; flex-direction: column; }
   text-overflow: ellipsis;
 }
 
+/* Busy: a pulsing violet dot before the status text while the host is working
+   (main.js adds .busy on a 'status' message and removes it on the next result). */
+#status.busy::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #a98bff;
+  box-shadow: 0 0 6px #a98bff;
+  vertical-align: middle;
+  animation: busy-pulse 1s ease-in-out infinite;
+}
+@keyframes busy-pulse {
+  50% { opacity: .25; transform: scale(.7); }
+}
+
 /* ---------- Graph area: transparent so the aurora shows through ---------- */
 
 #cy {

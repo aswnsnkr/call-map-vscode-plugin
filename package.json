@@ -2,7 +2,7 @@
   "name": "branch-call-map",
   "displayName": "Call Map – Branch-Aware Call Graph",
   "description": "Interactive, branch-aware function call map. Click a function to expand what it calls or who calls it.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "aswnsnkr",
   "license": "MIT",
   "pricing": "Free",
@@ -84,12 +84,22 @@
         "mac": "cmd+alt+shift+m",
         "when": "editorTextFocus"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "Call Map",
+      "properties": {
+        "callMap.functionPointers": {
+          "type": "boolean",
+          "default": true,
+          "description": "Resolve calls made through function-pointer struct fields (type-aware, using the language server)"
+        }
+      }
+    }
   },
   "scripts": {
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "test": "npm run compile && node ./out/test/branchContext.test.js",
+    "test": "npm run compile && node ./out/test/branchContext.test.js && node ./out/test/fnPointers.test.js",
     "package": "vsce package --githubBranch main",
     "publish": "vsce publish",
     "vscode:prepublish": "npm run compile"
